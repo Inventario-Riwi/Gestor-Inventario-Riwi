@@ -7,6 +7,7 @@ import {
   Search,
   User,
   Laptop,
+  Keyboard,
 } from 'lucide-react';
 
 import type {
@@ -25,6 +26,9 @@ import { CHEQUEO_ITEMS, EMPRESAS, EMPRESAS_QUE_EMITEN, type EmpresaQueEmite } fr
 import { api, ErrorApi } from '../lib/api';
 import { Cargando, ErrorDeCarga, Vacio } from './EstadoCarga';
 import { FormularioEmpleado } from './EmployeesView';
+import { opcionesDeEmpleados, SelectorBuscable } from './SelectorBuscable';
+import { coincide } from '../lib/buscar';
+import { claseDe, ETIQUETA_CLASE, type Clase } from '../../db/clases-equipo';
 
 /**
  * El acta de entrega: se consulta, se emite y se descarga.
@@ -56,8 +60,6 @@ interface HandoverDocumentViewProps {
   onActaEmitida?: () => void;
 }
 
-/** El tope que acepta la API. Ver `porPagina` en `server/rutas/equipos.ts`. */
-const TOPE = 200;
 
 /**
  * Cómo se llaman los dos modos **en pantalla**.
@@ -161,10 +163,22 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
    * lista salen los candidatos—, mientras que esto solo recorta esa lista.
    * Confundirlos haría que buscar cambiara la operación.
    */
-  const [busqueda, setBusqueda] = useState('');
-  const [fCategoria, setFCategoria] = useState('');
+  //
+  // Un buscador y un filtro de categoría **por bloque** (Equipos y
+  // Periféricos, D54): quien arma un puesto busca el portátil en uno y su
+  // mouse y su diadema en el otro, sin que escribir en uno vacíe el otro.
+  // Sede y empresa son comunes: describen el contexto, no el objeto.
+  const [busqueda, setBusqueda] = useState<Record<Clase, string>>({ equipo: '', periferico: '' });
+  const [fCategoria, setFCategoria] = useState<Record<Clase, string>>({ equipo: '', periferico: '' });
   const [fSede, setFSede] = useState('');
   const [fEmpresa, setFEmpresa] = useState('');
+
+  const quitarFiltros = () => {
+    setBusqueda({ equipo: '', periferico: '' });
+    setFCategoria({ equipo: '', periferico: '' });
+    setFSede('');
+    setFEmpresa('');
+  };
 
   /** El desplegable del aviso de empresa (D42). Sin preselección. */
   const [empresaNueva, setEmpresaNueva] = useState<EmpresaQueEmite | ''>('');
@@ -181,9 +195,13 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
     try {
       // En paralelo: son tres lecturas independientes y encadenarlas solo
       // triplicaría la espera.
+      // Los entregables salen de su propio endpoint, sin tope. Antes era
+      // `api.equipos({ porPagina: 200 })` y el filtro Disponible/Reservado se
+      // hacía aquí, sobre esa primera página: con 938 equipos, los disponibles
+      // de las páginas siguientes no aparecían nunca en «Equipos a entregar».
       const [e, q, s] = await Promise.all([
         api.empleadosActivos(),
-        api.equipos({ porPagina: TOPE }),
+        api.equiposEntregables(),
         api.sedes(),
       ]);
       setEmpleados(e.filas);
@@ -297,19 +315,20 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
    * abrir la pantalla.
    */
   useEffect(() => {
-    setBusqueda('');
-    setFCategoria('');
-    setFSede('');
-    setFEmpresa('');
+    quitarFiltros();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [empleadoId, modo, tipo]);
 
   if (cargando) return <Cargando que="los datos del acta" />;
   if (error) return <ErrorDeCarga error={error} que="los datos del acta" onReintentar={cargar} />;
-  if (!equipos.length) {
+  // Antes la vista entera se vaciaba si no había equipos en la lista. Ahora la
+  // lista son solo los entregables, y quedarse sin ninguno no impide devolver
+  // ni firmar: lo que de verdad deja sin acta es no tener a quién hacérsela.
+  if (!empleados.length) {
     return (
       <Vacio
-        titulo="No hay equipos que entregar"
-        detalle="Un acta necesita un equipo y un colaborador. Cuando haya inventario, esta vista se llena sola."
+        titulo="No hay colaboradores"
+        detalle="Un acta necesita un equipo y un colaborador. Cuando haya colaboradores activos, esta vista se llena sola."
       />
     );
   }
@@ -400,17 +419,27 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
    * deja los cuatro. Perder la selección al buscar es lo que hace que alguien
    * acabe emitiendo cuatro actas en vez de una.
    */
-  const texto = busqueda.trim().toLowerCase();
+  /** D54: la misma regla que el selector de Inventario, de `db/clases-equipo.ts`. */
+  const claseDeCandidato = (e: (typeof candidatos)[number]): Clase =>
+    claseDe(e.categoria as Parameters<typeof claseDe>[0]);
+
   const visibles = candidatos.filter((e) => {
-    if (fCategoria && e.categoria !== fCategoria) return false;
+    const clase = claseDeCandidato(e);
+    if (fCategoria[clase] && e.categoria !== fCategoria[clase]) return false;
     if (fSede && e.sede_id !== fSede) return false;
     if (fEmpresa && e.empresa !== fEmpresa) return false;
-    if (!texto) return true;
-    // Los cinco campos por los que alguien busca un equipo que tiene delante.
-    return [e.etiqueta, e.serial, e.marca, e.modelo, e.nombre].some((v) =>
-      (v ?? '').toLowerCase().includes(texto),
+    // Los campos por los que alguien busca un equipo que tiene delante. La
+    // categoría también: «diadema» tiene que encontrar las diademas.
+    return coincide(
+      [e.etiqueta, e.serial, e.marca, e.modelo, e.nombre, e.categoria],
+      busqueda[clase],
     );
   });
+
+  const hayFiltros =
+    !!(busqueda.equipo || busqueda.periferico || fCategoria.equipo || fCategoria.periferico) ||
+    !!fSede ||
+    !!fEmpresa;
 
   const elegidos = candidatos.filter((e) => seleccionados.includes(e.id));
 
@@ -423,8 +452,9 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
    */
   const ocultosElegidos = elegidos.length - visibles.filter((e) => seleccionados.includes(e.id)).length;
 
-  /** Las categorías que de verdad hay entre los candidatos, no el enum entero. */
-  const categoriasDisponibles = [...new Set(candidatos.map((e) => e.categoria))].sort();
+  /** Las categorías que de verdad hay entre los candidatos de cada bloque, no el enum entero. */
+  const categoriasDe = (clase: Clase) =>
+    [...new Set(candidatos.filter((e) => claseDeCandidato(e) === clase).map((e) => e.categoria))].sort();
 
   /**
    * Equipos elegidos que están en otra sede que la persona.
@@ -556,19 +586,15 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
           >
             Colaborador receptor
           </label>
-          <select
+          {/* Con buscador: son cientos de nombres y bajar por la lista para
+              encontrar uno era lo más lento de emitir un acta. */}
+          <SelectorBuscable
             id="acta-empleado"
-            value={empleadoId}
-            onChange={(e) => setEmpleadoId(e.target.value)}
-            className="w-full bg-surface-alt border border-line rounded-lg px-3 py-2 text-xs text-ink focus:outline-none focus:border-brand"
-          >
-            {empleados.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.nombre}
-                {e.cargo ? ` (${e.cargo})` : ''}
-              </option>
-            ))}
-          </select>
+            opciones={opcionesDeEmpleados(empleados)}
+            valor={empleadoId}
+            onCambiar={setEmpleadoId}
+            pista="Nombre, cargo, empresa o cédula…"
+          />
         </div>
 
         <div>
@@ -626,37 +652,14 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
             )}
           </span>
 
-          {/* El buscador y los tres filtros. Encima de la lista y por debajo
-              de las cuatro celdas: recortan lo que se ve, no lo que se
-              documenta. Solo aparecen si hay bastante que recortar. */}
+          {/* Sede y empresa: comunes a los dos bloques. Recortan lo que se ve,
+              no lo que se documenta. Solo aparecen si hay bastante que recortar. */}
           {candidatos.length > 5 && (
-            <div className="flex flex-wrap gap-2 mb-2">
-              <div className="relative flex-1 min-w-[180px]">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted" />
-                <input
-                  value={busqueda}
-                  onChange={(e) => setBusqueda(e.target.value)}
-                  placeholder="Etiqueta, serial, marca, modelo o nombre…"
-                  className="w-full pl-8 pr-2 py-1.5 text-xs border border-line rounded-lg bg-surface text-ink focus:outline-none focus:border-brand"
-                />
-              </div>
-
-              <select
-                value={fCategoria}
-                onChange={(e) => setFCategoria(e.target.value)}
-                className="px-2 py-1.5 text-xs border border-line rounded-lg bg-surface text-ink focus:outline-none focus:border-brand"
-              >
-                <option value="">Toda categoría</option>
-                {categoriasDisponibles.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-
+            <div className="flex flex-wrap items-center gap-2 mb-2">
               <select
                 value={fSede}
                 onChange={(e) => setFSede(e.target.value)}
+                aria-label="Filtrar por sede"
                 className="px-2 py-1.5 text-xs border border-line rounded-lg bg-surface text-ink focus:outline-none focus:border-brand"
               >
                 <option value="">Toda sede</option>
@@ -670,6 +673,7 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
               <select
                 value={fEmpresa}
                 onChange={(e) => setFEmpresa(e.target.value)}
+                aria-label="Filtrar por empresa"
                 className="px-2 py-1.5 text-xs border border-line rounded-lg bg-surface text-ink focus:outline-none focus:border-brand"
               >
                 <option value="">Toda empresa</option>
@@ -679,29 +683,17 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
-          )}
 
-          {/* Lo que el filtro esconde, dicho antes de la lista: el acta se
-              emite con lo SELECCIONADO, no con lo que se ve. */}
-          {ocultosElegidos > 0 && (
-            <p className="text-xs text-ink bg-brand-subtle border border-brand/30 rounded-lg px-3 py-1.5 mb-2">
-              {ocultosElegidos === 1
-                ? '1 equipo elegido no se ve con este filtro, y va en el acta igual.'
-                : `${ocultosElegidos} equipos elegidos no se ven con este filtro, y van en el acta igual.`}{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setBusqueda('');
-                  setFCategoria('');
-                  setFSede('');
-                  setFEmpresa('');
-                }}
-                className="underline font-semibold"
-              >
-                Quitar filtros
-              </button>
-            </p>
+              {hayFiltros && (
+                <button
+                  type="button"
+                  onClick={quitarFiltros}
+                  className="text-xs underline font-semibold text-brand"
+                >
+                  Quitar filtros
+                </button>
+              )}
+            </div>
           )}
 
           {candidatos.length === 0 ? (
@@ -712,47 +704,136 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
                   ? 'No tiene ningún equipo a su nombre.'
                   : 'No hay equipos disponibles ni reservados para entregar.'}
             </p>
-          ) : visibles.length === 0 ? (
-            // Vacío por filtro, que NO es lo mismo que no haber candidatos. El
-            // mensaje de arriba diría que no hay nada que entregar, y sí lo hay.
-            <p className="text-xs text-ink-muted border border-dashed border-line rounded-lg p-3">
-              Ninguno de los {candidatos.length} equipos disponibles cuadra con la búsqueda.{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setBusqueda('');
-                  setFCategoria('');
-                  setFSede('');
-                  setFEmpresa('');
-                }}
-                className="underline font-semibold text-brand"
-              >
+          ) : (
+            // Dos bloques, D54: Equipos (portátil, desktop, celular, tablet) y
+            // Periféricos (todo lo demás). La selección es UNA sola: marcar el
+            // portátil en uno y el mouse en el otro da un acta con los dos.
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {(['equipo', 'periferico'] as const).map((clase) => {
+                const delBloque = candidatos.filter((e) => claseDeCandidato(e) === clase);
+                const visiblesBloque = visibles.filter((e) => claseDeCandidato(e) === clase);
+                const elegidosBloque = delBloque.filter((e) => seleccionados.includes(e.id)).length;
+                const categorias = categoriasDe(clase);
+                const Icono = clase === 'equipo' ? Laptop : Keyboard;
+                return (
+                  <div
+                    key={clase}
+                    className="border border-line rounded-lg p-2.5 bg-surface flex flex-col min-w-0"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="flex items-center gap-1.5 text-xs font-bold text-ink uppercase">
+                        <Icono className="w-3.5 h-3.5 text-ink-muted" />
+                        {ETIQUETA_CLASE[clase]}
+                        <span className="font-normal normal-case text-ink-muted">
+                          · {delBloque.length}
+                        </span>
+                      </span>
+                      {elegidosBloque > 0 && (
+                        <span className="text-[11px] font-semibold text-brand">
+                          {elegidosBloque} elegido{elegidosBloque === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+
+                    {delBloque.length > 0 && (
+                      <div className="flex gap-2 mb-2">
+                        <div className="relative flex-1 min-w-0">
+                          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-muted" />
+                          <input
+                            value={busqueda[clase]}
+                            onChange={(e) => setBusqueda((b) => ({ ...b, [clase]: e.target.value }))}
+                            placeholder={
+                              clase === 'equipo'
+                                ? 'Buscar equipo: etiqueta, serial, marca…'
+                                : 'Buscar periférico: mouse, diadema, serial…'
+                            }
+                            aria-label={`Buscar en ${ETIQUETA_CLASE[clase]}`}
+                            className="w-full pl-8 pr-2 py-1.5 text-xs border border-line rounded-lg bg-surface-alt text-ink focus:outline-none focus:border-brand"
+                          />
+                        </div>
+                        {categorias.length > 1 && (
+                          <select
+                            value={fCategoria[clase]}
+                            onChange={(e) => setFCategoria((f) => ({ ...f, [clase]: e.target.value }))}
+                            aria-label={`Tipo de ${ETIQUETA_CLASE[clase].toLowerCase()}`}
+                            className="px-2 py-1.5 text-xs border border-line rounded-lg bg-surface-alt text-ink focus:outline-none focus:border-brand"
+                          >
+                            <option value="">Todo tipo</option>
+                            {categorias.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    )}
+
+                    {delBloque.length === 0 ? (
+                      <p className="text-xs text-ink-muted border border-dashed border-line rounded-lg p-2.5">
+                        {clase === 'equipo'
+                          ? 'Ningún equipo en esta lista.'
+                          : 'Ningún periférico en esta lista.'}
+                      </p>
+                    ) : visiblesBloque.length === 0 ? (
+                      // Vacío por filtro, que NO es lo mismo que no haber candidatos.
+                      <p className="text-xs text-ink-muted border border-dashed border-line rounded-lg p-2.5">
+                        Ninguno de los {delBloque.length} cuadra con la búsqueda.{' '}
+                        <button
+                          type="button"
+                          onClick={quitarFiltros}
+                          className="underline font-semibold text-brand"
+                        >
+                          Quitar filtros
+                        </button>
+                      </p>
+                    ) : (
+                      <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                        {visiblesBloque.map((e) => (
+                          <label
+                            key={e.id}
+                            className={`flex items-center gap-3 p-2 rounded-lg border cursor-pointer ${
+                              seleccionados.includes(e.id)
+                                ? 'bg-brand-subtle border-brand/40'
+                                : 'bg-surface-alt border-line'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={seleccionados.includes(e.id)}
+                              onChange={() => alternar(e.id)}
+                              className="w-4 h-4 rounded border-line text-brand shrink-0"
+                            />
+                            <span className="text-xs text-ink min-w-0">
+                              <strong className="block truncate">{e.nombre}</strong>
+                              <span className="block truncate text-ink-muted">
+                                {e.categoria} · {e.etiqueta ?? 'sin etiqueta'} ·{' '}
+                                {e.serial ?? 'sin serial'}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Lo que el filtro esconde: el acta se emite con lo SELECCIONADO,
+              no con lo que se ve. Va DEBAJO de los bloques y no encima: arriba
+              aparecía al marcar y empujaba la lista, y el siguiente clic caía
+              en otra fila. */}
+          {ocultosElegidos > 0 && (
+            <p className="text-xs text-ink bg-brand-subtle border border-brand/30 rounded-lg px-3 py-1.5 mt-2">
+              {ocultosElegidos === 1
+                ? '1 elegido no se ve con este filtro, y va en el acta igual.'
+                : `${ocultosElegidos} elegidos no se ven con este filtro, y van en el acta igual.`}{' '}
+              <button type="button" onClick={quitarFiltros} className="underline font-semibold">
                 Quitar filtros
               </button>
             </p>
-          ) : (
-            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-              {visibles.map((e) => (
-                <label
-                  key={e.id}
-                  className="flex items-center gap-3 bg-surface-alt p-2.5 rounded-lg border border-line cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={seleccionados.includes(e.id)}
-                    onChange={() => alternar(e.id)}
-                    className="w-4 h-4 rounded border-line text-brand"
-                  />
-                  <span className="text-xs text-ink">
-                    <strong>{e.nombre}</strong>
-                    <span className="text-ink-muted">
-                      {' '}· {e.categoria} · {e.etiqueta ?? 'sin etiqueta'} ·{' '}
-                      {e.serial ?? 'sin serial'}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </div>
           )}
 
           {enOtraSede.length > 0 && (
@@ -819,7 +900,9 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
               // general; los de `firmables` y los de la persona traen lo justo
               // para identificarlos. Lo que falta se enseña como «—», nunca
               // inventado.
-              const ficha = equipos.find((e) => e.id === sel.id) ?? null;
+              const ficha =
+                equipos.find((e) => e.id === sel.id) ??
+                (equipoSeleccionado?.id === sel.id ? equipoSeleccionado : null);
               return (
                 <div
                   key={sel.id}

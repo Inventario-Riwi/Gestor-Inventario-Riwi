@@ -13,6 +13,7 @@ import { PRESTATARIOS } from '../types';
 import { api, ErrorApi } from '../lib/api';
 import { useConfirmacion } from './Confirmacion';
 import { nombreVisible } from '../lib/nombre-equipo';
+import { opcionesDeEmpleados, SelectorBuscable } from './SelectorBuscable';
 
 /**
  * Los botones de las mutaciones, en el detalle de un equipo.
@@ -390,18 +391,14 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
       {abierta === 'asignar' && (
         <div className="bg-surface-alt border border-line rounded-lg p-3 space-y-2">
           <label className="block text-xs font-medium text-ink">¿A quién se le entrega?</label>
-          <select
-            value={empleadoId}
-            onChange={(e) => setEmpleadoId(e.target.value)}
-            className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm text-ink"
-          >
-            <option value="">— elegir colaborador —</option>
-            {empleados.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.nombre}{e.cargo ? ` — ${e.cargo}` : ''}
-              </option>
-            ))}
-          </select>
+          <SelectorBuscable
+            opciones={opcionesDeEmpleados(empleados)}
+            valor={empleadoId}
+            onCambiar={setEmpleadoId}
+            placeholder="— elegir colaborador —"
+            pista="Nombre, cargo, empresa o cédula…"
+            claseBoton="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-brand"
+          />
           <Botonera
             enviando={enviando}
             puede={Boolean(empleadoId)}

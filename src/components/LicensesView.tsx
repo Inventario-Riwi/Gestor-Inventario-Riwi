@@ -4,6 +4,7 @@ import { AlertTriangle, Eye, KeyRound, Link2, Link2Off, RefreshCw, Search } from
 import type { EquipoResumen, Licencia, ResumenLicencias } from '../types';
 import { api, ErrorApi } from '../lib/api';
 import { Cargando, ErrorDeCarga, Vacio } from './EstadoCarga';
+import { SelectorBuscable, type OpcionBuscable } from './SelectorBuscable';
 
 /**
  * El inventario de licencias de software (D43, etapa 8e).
@@ -90,11 +91,34 @@ export const LicensesView: React.FC = () => {
 
   useEffect(() => {
     // Una licencia se vincula a cualquier equipo, también de sala (D53).
-    api.equipos({ porPagina: 200, ce: 'todos' }).then(
-      (r) => setEquipos(r.filas),
-      () => setEquipos([]),
-    );
+    //
+    // Página a página y no una sola petición de 200: con 938 equipos, la
+    // primera página dejaba fuera a casi todos y el que se buscaba no salía
+    // en la lista (pendientes.md, etapa 6). 200 es el tope que acepta la API.
+    let vigente = true;
+    (async () => {
+      const todos: EquipoResumen[] = [];
+      for (let pagina = 1; ; pagina++) {
+        const r = await api.equipos({ porPagina: 200, ce: 'todos', pagina });
+        todos.push(...r.filas);
+        if (!r.filas.length || todos.length >= r.total) break;
+      }
+      if (vigente) setEquipos(todos);
+    })().catch(() => {
+      if (vigente) setEquipos([]);
+    });
+    return () => {
+      vigente = false;
+    };
   }, []);
+
+  /** Las opciones del buscador de equipos: lo que se lee en la etiqueta física primero. */
+  const opcionesEquipos: OpcionBuscable[] = equipos.map((e) => ({
+    valor: e.id,
+    etiqueta: e.etiqueta ?? e.serial ?? e.id.slice(0, 8),
+    detalle: [e.categoria, e.marca, e.modelo].filter(Boolean).join(' · ') || undefined,
+    claves: [e.serial],
+  }));
 
   const revelar = async (id: string) => {
     setRevelando(id);
@@ -310,20 +334,19 @@ export const LicensesView: React.FC = () => {
                     ) : (
                       <span className="text-ink-muted">Sin activar</span>
                     )}
-                    <select
-                      defaultValue=""
-                      onChange={(e) => e.target.value && void cambiarEquipo(l.id, e.target.value)}
-                      disabled={activando === l.id}
-                      className="px-2 py-1 border border-line rounded bg-surface text-ink focus:outline-none focus:border-brand"
-                    >
-                      <option value="">Activar en un equipo…</option>
-                      {equipos.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.etiqueta ?? e.serial ?? e.id.slice(0, 8)} ·{' '}
-                          {[e.marca, e.modelo].filter(Boolean).join(' ')}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="w-64">
+                      <SelectorBuscable
+                        opciones={opcionesEquipos}
+                        valor=""
+                        onCambiar={(id) => {
+                          if (id) void cambiarEquipo(l.id, id);
+                        }}
+                        disabled={activando === l.id}
+                        placeholder="Activar en un equipo…"
+                        pista="Etiqueta, serial, marca o modelo…"
+                        claseBoton="w-full px-2 py-1 border border-line rounded bg-surface text-ink focus:outline-none focus:border-brand"
+                      />
+                    </div>
                   </>
                 )}
               </div>

@@ -4,6 +4,7 @@ import { PackageCheck, Truck, ChevronRight, X, AlertTriangle, Check } from 'luci
 import confetti from 'canvas-confetti';
 
 import { api, ErrorApi } from '../lib/api';
+import { opcionesDeEmpleados, SelectorBuscable } from './SelectorBuscable';
 
 interface OnboardingModalProps {
   isOpen: boolean;
@@ -264,17 +265,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <label className="block text-slate-700 font-semibold mb-1">
                     Colaborador que recibe
                   </label>
-                  <select
-                    value={selectedEmpId}
-                    onChange={(e) => setSelectedEmpId(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
-                  >
-                    {empleados.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.nombre}{e.cargo ? ` — ${e.cargo}` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <SelectorBuscable
+                    opciones={opcionesDeEmpleados(empleados)}
+                    valor={selectedEmpId}
+                    onCambiar={setSelectedEmpId}
+                    placeholder="— elegir colaborador —"
+                    pista="Nombre, cargo, empresa o cédula…"
+                    claseBoton="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
+                    tema="claro"
+                  />
                 </div>
 
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">

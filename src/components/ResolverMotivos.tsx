@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Loader2 } from 'lucide-react';
 import type { EmpleadoConConteo, EquipoConMotivos, Empresa } from '../types';
 import { EMPRESAS, MOTIVOS } from '../types';
 import { api, ErrorApi } from '../lib/api';
+import { opcionesDeEmpleados, SelectorBuscable } from './SelectorBuscable';
 
 /**
  * La bandeja de revisión, del lado en que se vacía.
@@ -140,18 +141,17 @@ export const ResolverMotivos: React.FC<ResolverMotivosProps> = ({ equipo, onCamb
             ¿Quién tiene este equipo en la mano?
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={tenedor}
-              onChange={(e) => setTenedor(e.target.value)}
-              className="px-3 py-1.5 text-sm border border-line rounded-lg bg-surface text-ink max-w-full"
-            >
-              <option value="">— nadie / sin decidir —</option>
-              {empleados.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.nombre} · {e.empresa}
-                </option>
-              ))}
-            </select>
+            <div className="min-w-[240px] max-w-full flex-1">
+              <SelectorBuscable
+                opciones={opcionesDeEmpleados(empleados)}
+                valor={tenedor}
+                onCambiar={setTenedor}
+                opcionVacia="— nadie / sin decidir —"
+                placeholder="— nadie / sin decidir —"
+                pista="Nombre, cargo, empresa o cédula…"
+                claseBoton="w-full px-3 py-1.5 text-sm border border-line rounded-lg bg-surface text-ink focus:outline-none focus:border-brand"
+              />
+            </div>
             <button
               onClick={() =>
                 void hacer('tenedor', () => api.fijarTenedor(equipo.id, tenedor || null))

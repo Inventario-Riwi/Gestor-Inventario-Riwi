@@ -24,6 +24,7 @@ import { api, ErrorApi } from '../lib/api';
 import { etiquetaEmpresa } from '../lib/empresas';
 import { etiquetaDisco, TIPOS, type Tipo } from '../lib/tipos-equipo';
 import { SIN_GUARDAR, useConfirmacion } from './Confirmacion';
+import { opcionesDeEmpleados, SelectorBuscable } from './SelectorBuscable';
 import { sinMarcador } from '../../db/marcadores';
 
 interface NewDeviceModalProps {
@@ -552,20 +553,17 @@ export const NewDeviceModal: React.FC<NewDeviceModalProps> = ({ isOpen, onClose,
               <label htmlFor="alta-responsable" className="block text-slate-700 font-semibold mb-1">
                 Asignar a (opcional)
               </label>
-              <select
+              <SelectorBuscable
                 id="alta-responsable"
-                value={empleadoId}
-                onChange={(e) => setEmpleadoId(e.target.value)}
-                className={claseCampo}
-              >
-                <option value="">Sin asignar</option>
-                {empleados.map((em) => (
-                  <option key={em.id} value={em.id}>
-                    {em.nombre}
-                    {em.cargo ? ` (${em.cargo})` : ''}
-                  </option>
-                ))}
-              </select>
+                opciones={opcionesDeEmpleados(empleados)}
+                valor={empleadoId}
+                onCambiar={setEmpleadoId}
+                opcionVacia="Sin asignar"
+                placeholder="Sin asignar"
+                pista="Nombre, cargo, empresa o cédula…"
+                claseBoton={claseCampo}
+                tema="claro"
+              />
             </div>
           </div>
 
