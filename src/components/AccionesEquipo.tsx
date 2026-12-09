@@ -68,6 +68,8 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
   const [empleadoId, setEmpleadoId] = useState('');
   const [sedeId, setSedeId] = useState('');
   const [prestadoA, setPrestadoA] = useState<'' | Prestatario>('');
+  /** El formulario de «Cambiar quién lo tiene», en un equipo ya prestado. */
+  const [cambiandoTenedor, setCambiandoTenedor] = useState(false);
   /**
    * «¿Lo devolvió de verdad?».
    *
@@ -111,6 +113,7 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
   // traslado de otro equipo no puede quedar en pantalla apuntando a este.
   useEffect(() => {
     setAbierta(null);
+    setCambiandoTenedor(false);
     setError(null);
   }, [equipo.id]);
 
@@ -151,6 +154,31 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
   const enRemoto = sedes.some((s) => s.id === equipo.sede_id && s.ciudad === null);
   const porParte = posibles.filter((op) => de(op).disparo === 'parte');
 
+  /**
+   * Quién puede tener el equipo en la empresa que lo recibe: su gente, y los
+   * que nadie ha clasificado aún (D28). La misma regla que `validarTenedor`
+   * en el servidor, que es quien decide; aquí solo se evita ofrecer a alguien
+   * que va a dar 400.
+   */
+  const candidatosEn = (empresa: string) =>
+    empleados.filter((e) => e.empresa === empresa || e.empresa === 'Sin clasificar');
+  const prestadoAHoy = equipo.prestado_a ?? '';
+
+  const guardarTenedor = async () => {
+    setEnviando(true);
+    setError(null);
+    try {
+      const r = await api.fijarTenedor(equipo.id, empleadoId || null);
+      setCambiandoTenedor(false);
+      setEmpleadoId('');
+      onHecho(r.equipo);
+    } catch (e) {
+      setError(e instanceof ErrorApi ? e.message : 'No se pudo cambiar quién lo tiene.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
   const ejecutar = async (op: Operacion) => {
     setEnviando(true);
     setError(null);
@@ -164,7 +192,8 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
           guia: guia.trim() || null,
           fecha_estimada: fechaEstimada || null,
         });
-      else if (op === 'prestar') r = await api.prestar(equipo.id, prestadoA as Prestatario);
+      else if (op === 'prestar')
+        r = await api.prestar(equipo.id, prestadoA as Prestatario, empleadoId || null);
       else if (op === 'reasignar') r = await api.reasignar(equipo.id, empleadoId);
       // Las que no piden ningún dato salen de la TABLA (`requiere: null`), no
       // de una lista escrita aquí. Esa lista existía, y «Recuperar de baja»
@@ -215,6 +244,8 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
     // formulario de abajo, cuyo botón ya es la confirmación.
     if (t.requiere || (op === 'devolver' && enRemoto)) {
       setAbierta(op);
+      setCambiandoTenedor(false);
+      setEmpleadoId('');
       return;
     }
     setAbierta(null);
@@ -273,6 +304,50 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
               </button>
             );
           })}
+          {/* No es una transición —el estado no cambia— y por eso no sale del
+              catálogo: es el endpoint `/tenedor`, que solo vale en Prestado. */}
+          {equipo.estado === 'Prestado' && equipo.prestado_a && (
+            <button
+              onClick={() => {
+                setAbierta(null);
+                setError(null);
+                setEmpleadoId(equipo.empleado_id ?? '');
+                setCambiandoTenedor(true);
+              }}
+              disabled={enviando}
+              title="Quién lo usa en la empresa que lo recibió. No cambia el préstamo."
+              className={`px-3 py-1.5 text-sm rounded-lg border font-medium disabled:opacity-50 transition-[background-color,transform] duration-150 active:scale-[0.97] border-line text-ink hover:bg-surface-alt ${cambiandoTenedor ? 'ring-2 ring-brand/40' : ''}`}
+            >
+              Cambiar quién lo tiene
+            </button>
+          )}
+        </div>
+      )}
+
+      {cambiandoTenedor && (
+        <div className="bg-surface-alt border border-line rounded-lg p-3 space-y-2">
+          <label className="block text-xs font-medium text-ink">
+            ¿Quién lo tiene en {prestadoAHoy}?
+          </label>
+          <SelectorBuscable
+            opciones={opcionesDeEmpleados(candidatosEn(prestadoAHoy))}
+            valor={empleadoId}
+            onCambiar={setEmpleadoId}
+            opcionVacia={`Nadie: queda libre en ${prestadoAHoy}`}
+            placeholder={`Nadie: queda libre en ${prestadoAHoy}`}
+            pista="Nombre, cargo o cédula…"
+            claseBoton="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-brand"
+          />
+          <p className="text-[11px] text-ink-muted">
+            Sigue prestado a {prestadoAHoy}. Solo cambia quién lo usa allí.
+          </p>
+          <Botonera
+            enviando={enviando}
+            puede={(empleadoId || null) !== (equipo.empleado_id ?? null)}
+            onCancelar={() => setCambiandoTenedor(false)}
+            onAceptar={() => void guardarTenedor()}
+            texto="Guardar"
+          />
         </div>
       )}
 
@@ -310,7 +385,11 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
           <label className="block text-xs font-medium text-ink">¿A qué empresa se le presta?</label>
           <select
             value={prestadoA}
-            onChange={(e) => setPrestadoA(e.target.value as '' | Prestatario)}
+            onChange={(e) => {
+              setPrestadoA(e.target.value as '' | Prestatario);
+              // La persona era de la empresa anterior: no se arrastra.
+              setEmpleadoId('');
+            }}
             className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm text-ink"
           >
             <option value="">— elegir empresa —</option>
@@ -320,9 +399,30 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
               </option>
             ))}
           </select>
+          {prestadoA && (
+            <>
+              <label className="block text-xs font-medium text-ink pt-1">
+                ¿Quién lo va a tener en {prestadoA}?
+              </label>
+              <SelectorBuscable
+                opciones={opcionesDeEmpleados(candidatosEn(prestadoA))}
+                valor={empleadoId}
+                onCambiar={setEmpleadoId}
+                opcionVacia={`Nadie todavía: queda libre en ${prestadoA}`}
+                placeholder={`Nadie todavía: queda libre en ${prestadoA}`}
+                pista="Nombre, cargo o cédula…"
+                claseBoton="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-brand"
+              />
+            </>
+          )}
           <p className="text-[11px] text-ink-muted">
             El equipo sigue siendo de {equipo.empresa}. Aparecerá en el inventario de las dos
-            hasta que se recupere.
+            hasta que se recupere
+            {prestadoA
+              ? empleadoId
+                ? ', a nombre de quien lo tiene.'
+                : `, libre en ${prestadoA} hasta que se diga quién lo tiene.`
+              : '.'}
           </p>
           <Botonera
             enviando={enviando}

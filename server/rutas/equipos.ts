@@ -600,8 +600,11 @@ export function registrarRutasEquipos(app: Express): void {
           ip: req.ip ?? null,
         });
         if (!equipo) throw noEncontrado('Equipo');
-        res.json({ equipo });
+        // La ficha completa, con el nombre de quien lo tiene: es lo que la
+        // interfaz pinta justo después.
+        res.json({ equipo: (await repoEquipos.porId(id)) ?? equipo });
       } catch (e) {
+        if (e instanceof repoEquipos.TenedorNoValido) throw new ErrorHttp(400, e.message);
         if (e instanceof repoEquipos.NoEstaPrestado) {
           throw new ErrorHttp(
             409,

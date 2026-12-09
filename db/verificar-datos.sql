@@ -787,6 +787,20 @@ SELECT 'I', 'equipos prestados a su propia empresa', count(*)
 FROM equipos e
 WHERE e.prestado_a IS NOT NULL AND e.prestado_a::text = e.empresa::text;
 
+-- Quien tiene en la mano un equipo prestado es de la empresa que lo recibe, o
+-- está en `Sin clasificar` (revisión pendiente, D28). Si es de otra empresa
+-- conocida, el préstamo o la persona están mal: es la regla de
+-- `validarTenedor`, que `prestar` y `fijarTenedor` aplican antes de escribir.
+-- Las marcadas quedan fuera: son las que el importador ya dejó para revisar.
+INSERT INTO hallazgo
+SELECT 'I', 'prestados en manos de alguien de otra empresa y sin marcar', count(*)
+FROM equipos e
+JOIN empleados p ON p.id = e.empleado_id
+WHERE e.estado = 'Prestado'
+  AND p.empresa::text <> 'Sin clasificar'
+  AND p.empresa::text IS DISTINCT FROM e.prestado_a::text
+  AND NOT e.requiere_revision;
+
 -- El serial es la identidad física de la máquina: si el mismo aparece bajo dos
 -- empresas y nadie lo ha marcado, es que el cruce entre archivos no lo resolvió
 -- y hay dos filas para un solo portátil. Es el invariante que D31 existe para

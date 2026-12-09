@@ -926,6 +926,127 @@ describe('préstamos: prestar y recuperar, con la CHECK detrás', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Quién tiene un equipo prestado: se dice al prestar, y no se pierde
+// ---------------------------------------------------------------------------
+//
+// Antes `prestar` dejaba el tenedor a NULL: se sabía a qué empresa había ido el
+// equipo, pero no quién lo usaba allí. La regla (`validarTenedor`): una persona
+// activa de la empresa que lo recibe, o alguien aún «Sin clasificar» (D28);
+// nunca alguien de otra empresa conocida. Cada lado se prueba.
+
+describe('préstamos: quién lo tiene en la empresa que lo recibe', () => {
+  const suite = ambito('tenedorp');
+  let admin: UsuarioDePrueba;
+  let sedeA: string;
+  let deRiwi: string;
+  let deBbl: string;
+  let sinClasificar: string;
+  const creados: string[] = [];
+  let c: Cliente;
+
+  before(async () => {
+    admin = await suite.crearUsuario({ sufijo: 'admin', rol: 'admin' });
+    sedeA = await primeraSede();
+    deRiwi = await crearEmpleado(`${suite.prefijo}riwi`, 'RIWI');
+    deBbl = await crearEmpleado(`${suite.prefijo}bbl`, 'BBL Labs');
+    sinClasificar = await crearEmpleado(`${suite.prefijo}sc`, 'Sin clasificar');
+    c = nuevo();
+    await c.entrar(admin.email, admin.password);
+  });
+
+  after(async () => {
+    await borrarEquipos(creados);
+    await borrarEmpleados([deRiwi, deBbl, sinClasificar]);
+    await suite.limpiar();
+  });
+
+  const equipo = async (etiqueta: string) => {
+    const id = await crearEquipo(c, etiqueta, sedeA);
+    creados.push(id);
+    return id;
+  };
+
+  it('prestar con persona de la empresa que lo recibe: queda a su nombre y en el historial', async () => {
+    const id = await equipo(`${suite.prefijo}T1`);
+
+    const r = await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'RIWI', empleado_id: deRiwi });
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+
+    const { equipo: eq } = r.cuerpo as {
+      equipo: { estado: string; prestado_a: string; empleado_id: string | null; responsable_nombre: string | null };
+    };
+    assert.equal(eq.estado, 'Prestado');
+    assert.equal(eq.prestado_a, 'RIWI');
+    assert.equal(eq.empleado_id, deRiwi, 'el tenedor se escribe en el mismo préstamo');
+    assert.equal(eq.responsable_nombre, `${suite.prefijo}riwi`, 'y la ficha trae su nombre');
+
+    const ultimo = (await movimientosDe(id)).at(-1)!;
+    assert.equal(ultimo.tipo, 'Préstamo');
+    assert.equal(ultimo.empleado_destino_id, deRiwi, 'el historial dice a quién se le entregó');
+  });
+
+  it('prestar sin persona: queda libre en la empresa que lo recibe', async () => {
+    const id = await equipo(`${suite.prefijo}T2`);
+
+    const r = await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'RIWI' });
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+    const { equipo: eq } = r.cuerpo as { equipo: { empleado_id: string | null } };
+    assert.equal(eq.empleado_id, null);
+    assert.equal((await movimientosDe(id)).at(-1)!.empleado_destino_id, null);
+  });
+
+  it('prestar a alguien «Sin clasificar»: se acepta (revisión pendiente, D28)', async () => {
+    const id = await equipo(`${suite.prefijo}T3`);
+    const r = await c.post(`/api/equipos/${id}/prestar`, {
+      prestado_a: 'RIWI',
+      empleado_id: sinClasificar,
+    });
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+  });
+
+  it('prestar a RIWI con una persona de BBL: 400 y el equipo no se mueve', async () => {
+    const id = await equipo(`${suite.prefijo}T4`);
+    const antes = (await movimientosDe(id)).length;
+
+    const r = await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'RIWI', empleado_id: deBbl });
+    assert.equal(r.estado, 400, JSON.stringify(r.cuerpo));
+    assert.match((r.cuerpo as { error: string }).error, /empresa que lo recibe/);
+    assert.equal(await estadoDe(id), 'Disponible', 'ni préstamo a medias');
+    assert.equal((await movimientosDe(id)).length, antes, 'ni movimiento escrito');
+  });
+
+  it('cambiar quién lo tiene: acepta a alguien de la empresa, rechaza a otra y conserva el anterior', async () => {
+    const id = await equipo(`${suite.prefijo}T5`);
+    await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'RIWI' });
+
+    const bien = await c.post(`/api/equipos/${id}/tenedor`, { empleado_id: deRiwi });
+    assert.equal(bien.estado, 200, JSON.stringify(bien.cuerpo));
+    assert.equal(
+      (bien.cuerpo as { equipo: { responsable_nombre: string | null } }).equipo.responsable_nombre,
+      `${suite.prefijo}riwi`,
+    );
+
+    const mal = await c.post(`/api/equipos/${id}/tenedor`, { empleado_id: deBbl });
+    assert.equal(mal.estado, 400, JSON.stringify(mal.cuerpo));
+    const { equipo: tras } = (await c.get(`/api/equipos/${id}`)).cuerpo as {
+      equipo: { empleado_id: string | null };
+    };
+    assert.equal(tras.empleado_id, deRiwi, 'el rechazo no toca al que ya lo tenía');
+  });
+
+  it('recuperar el préstamo borra también quién lo tenía', async () => {
+    const id = await equipo(`${suite.prefijo}T6`);
+    await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'RIWI', empleado_id: deRiwi });
+
+    const r = await c.post(`/api/equipos/${id}/recuperar_prestamo`, {});
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+    const { equipo: eq } = r.cuerpo as { equipo: { estado: string; empleado_id: string | null } };
+    assert.equal(eq.estado, 'Disponible');
+    assert.equal(eq.empleado_id, null);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Offboarding: devolver lo de alguien, y desactivarlo al final
 // ---------------------------------------------------------------------------
 

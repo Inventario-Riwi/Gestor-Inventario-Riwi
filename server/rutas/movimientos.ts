@@ -105,6 +105,7 @@ function traducir(e: unknown): never {
     throw new ErrorHttp(409, e.message, { operacion: e.operacion, motivo: 'no_asignable' });
   }
   if (e instanceof repoMovimientos.FaltaDato) throw new ErrorHttp(400, e.message);
+  if (e instanceof repoEquipos.TenedorNoValido) throw new ErrorHttp(400, e.message);
   if (e instanceof repoMovimientos.EquipoNoEncontrado) throw noEncontrado('Equipo');
 
   if (e instanceof repoMovimientos.MovimientoNoEncontrado) throw noEncontrado('Movimiento');

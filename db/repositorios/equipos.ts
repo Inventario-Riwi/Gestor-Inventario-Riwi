@@ -230,6 +230,40 @@ export class NoEstaPrestado extends Error {
   }
 }
 
+/** La persona elegida no puede tener ese equipo prestado. El texto se muestra tal cual. */
+export class TenedorNoValido extends Error {}
+
+/**
+ * Quién puede tener en la mano un equipo prestado a `prestadoA`.
+ *
+ * Una persona **activa** de la empresa que lo recibe. También vale alguien en
+ * `Sin clasificar` (D28): es una revisión pendiente, no otra empresa, y
+ * cerrarles la puerta dejaría sin poder registrar el préstamo a los que nadie
+ * ha clasificado todavía. Lo que no vale es alguien de **otra** empresa
+ * conocida: si es de la dueña, no es un préstamo, es una asignación.
+ *
+ * Lo usan `prestar` y `fijarTenedor`: las dos puertas por donde entra un
+ * tenedor, con la misma regla escrita una vez.
+ */
+export async function validarTenedor(
+  tx: Ejecutor,
+  empleadoId: string,
+  prestadoA: string | null,
+): Promise<void> {
+  const [p] = await tx
+    .select({ nombre: empleados.nombre, empresa: empleados.empresa, activo: empleados.activo })
+    .from(empleados)
+    .where(eq(empleados.id, empleadoId));
+  if (!p) throw new TenedorNoValido('Esa persona no existe.');
+  if (!p.activo) throw new TenedorNoValido(`${p.nombre} está inactivo: no puede tener un equipo.`);
+  if (p.empresa !== 'Sin clasificar' && p.empresa !== prestadoA) {
+    throw new TenedorNoValido(
+      `${p.nombre} es de ${p.empresa} y el equipo está prestado a ${prestadoA ?? 'nadie'}. ` +
+        'Quien lo tiene tiene que ser de la empresa que lo recibe.',
+    );
+  }
+}
+
 /**
  * Cierra un motivo de revisión: alguien lo miró y lo resolvió.
  *
@@ -536,12 +570,17 @@ export async function fijarTenedor(
 ) {
   return bd.transaction(async (tx) => {
     const [actual] = await tx
-      .select({ estado: equipos.estado, empleado_id: equipos.empleado_id })
+      .select({
+        estado: equipos.estado,
+        empleado_id: equipos.empleado_id,
+        prestado_a: equipos.prestado_a,
+      })
       .from(equipos)
       .where(eq(equipos.id, id))
       .for('update');
     if (!actual) return null;
     if (actual.estado !== 'Prestado') throw new NoEstaPrestado(actual.estado);
+    if (empleadoId) await validarTenedor(tx, empleadoId, actual.prestado_a);
 
     await tx.update(equipos).set({ empleado_id: empleadoId }).where(eq(equipos.id, id));
     const [fila] = await tx.select(CAMPOS_PUBLICOS).from(equipos).where(eq(equipos.id, id));
@@ -897,10 +936,20 @@ export async function porId(id: string, bd: BD = db) {
   const residencia = fila.empleado_id
     ? ((await residencias([fila.empleado_id], bd)).get(fila.empleado_id) ?? null)
     : null;
+  // El nombre de quien lo tiene, como en el listado. Sin él, la ficha que se
+  // refresca tras prestar o cambiar el tenedor se quedaba sin nombre hasta
+  // volver a abrirla.
+  const [responsable] = fila.empleado_id
+    ? await bd
+        .select({ nombre: empleados.nombre })
+        .from(empleados)
+        .where(eq(empleados.id, fila.empleado_id))
+    : [];
   return {
     ...fila,
     motivos_revision: motivos.map((m) => m.codigo),
     responsable_residencia: residencia,
+    responsable_nombre: responsable?.nombre ?? null,
   };
 }
 

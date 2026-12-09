@@ -410,11 +410,15 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ empleado_id, observaciones }) },
     ),
 
-  /** Prestar exige a quién. El servidor responde 400 si falta (D32). */
-  prestar: (equipoId: string, prestado_a: Prestatario) =>
+  /**
+   * Prestar exige a qué empresa. El servidor responde 400 si falta (D32).
+   * `empleado_id`, opcional: quién lo tiene en la empresa que lo recibe. Sin
+   * él queda libre allí.
+   */
+  prestar: (equipoId: string, prestado_a: Prestatario, empleado_id: string | null = null) =>
     pedir<{ equipo: EquipoConMotivos; movimiento: Movimiento }>(
       `/api/equipos/${equipoId}/prestar`,
-      { method: 'POST', body: JSON.stringify({ prestado_a }) },
+      { method: 'POST', body: JSON.stringify({ prestado_a, empleado_id }) },
     ),
 
   /** Cualquier operación directa que no pide datos (`requiere: null` en la tabla). */

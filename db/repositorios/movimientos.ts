@@ -37,11 +37,14 @@ import {
   type TipoMovimiento,
 } from '../transiciones.js';
 import * as repoAuditoria from './auditoria.js';
-import { retirarMotivosResueltos } from './equipos.js';
+import { retirarMotivosResueltos, validarTenedor } from './equipos.js';
 
 /** Lo que la operación necesita saber además del equipo. */
 export interface DatosMutacion {
-  /** Obligatorio en `asignar`. */
+  /**
+   * Obligatorio en `asignar`. Opcional en `prestar`: quién lo tiene en la
+   * empresa que lo recibe. Sin él, el equipo queda libre allí.
+   */
   empleado_id?: string | null;
   /** Obligatorio en `trasladar`: a qué sede va. */
   sede_destino_id?: string | null;
@@ -223,6 +226,12 @@ export async function mutar(
     if (t.requiere === 'prestatario' && !datos.prestado_a) {
       throw new FaltaDato('Hay que decir a qué empresa se le presta el equipo.');
     }
+    // Quién lo tiene en la empresa que lo recibe. Antes se perdía: `prestar`
+    // dejaba el tenedor a NULL y solo se podía poner después, desde la bandeja
+    // de revisión. Se valida aquí, antes de escribir, para que una persona de
+    // otra empresa sea un 400 y no un préstamo a medias.
+    const tenedor = t.hacia === 'Prestado' ? (datos.empleado_id ?? null) : null;
+    if (tenedor) await validarTenedor(tx, tenedor, datos.prestado_a ?? null);
 
     // -----------------------------------------------------------------------
     // 0. Remotos: el equipo va donde vive su responsable
@@ -294,7 +303,11 @@ export async function mutar(
       // `empleado_id` va acoplado al estado por el CHECK
       // `equipos_asignado_implica_empleado`, que es una EQUIVALENCIA: ponerlo
       // o quitarlo no es opcional según a qué estado se vaya.
-      const nuevoEmpleado = t.hacia === 'Asignado' ? (datos.empleado_id ?? null) : null;
+      //
+      // `Prestado` es la excepción que abrió la 0012: el tenedor es libre, y
+      // `prestar` lo escribe en el mismo UPDATE si se dijo quién es.
+      const nuevoEmpleado =
+        t.hacia === 'Asignado' ? (datos.empleado_id ?? null) : t.hacia === 'Prestado' ? tenedor : null;
 
       // `prestado_a` va acoplado a `Prestado` por la CHECK
       // `equipos_prestado_implica_prestatario`, que también es una
@@ -329,7 +342,10 @@ export async function mutar(
         equipo_id: equipoId,
         tipo: t.movimiento,
         empleado_origen_id: antes.empleado_id,
-        empleado_destino_id: t.hacia === 'Asignado' ? (datos.empleado_id ?? null) : null,
+        // En un `Préstamo`, a quién se le entregó en la otra empresa: el
+        // historial tiene que poder contestar «¿quién tenía el BBL-0018?».
+        empleado_destino_id:
+          t.hacia === 'Asignado' ? (datos.empleado_id ?? null) : t.hacia === 'Prestado' ? tenedor : null,
         sede_origen_id: t.movimiento === 'Traslado' ? antes.sede_id : null,
         sede_destino_id: t.movimiento === 'Traslado' ? (datos.sede_destino_id ?? null) : null,
         usuario_app_id: contexto.usuarioId,

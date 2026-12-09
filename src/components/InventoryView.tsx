@@ -679,7 +679,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     {/* Quién lo tiene. En un préstamo es quien lo tiene en la
                         mano mientras dura, que es lo que `empleado_id` guarda. */}
                     <td className="px-4 py-3 text-ink">
-                      {e.responsable_nombre ?? <span className="text-ink-muted">—</span>}
+                      {e.responsable_nombre ??
+                        (e.estado === 'Prestado' && e.prestado_a ? (
+                          // Prestado sin tenedor: está libre en la empresa que
+                          // lo recibió, no perdido. Se dice dónde.
+                          <span className="text-ink-muted">Libre en {etiquetaEmpresa(e.prestado_a)}</span>
+                        ) : (
+                          <span className="text-ink-muted">—</span>
+                        ))}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -972,6 +979,17 @@ const Detalle: React.FC<{
                   : []),
                 ['Empresa', etiquetaEmpresa(equipo.empresa)],
                 ['Prestado a', equipo.prestado_a && etiquetaEmpresa(equipo.prestado_a)],
+                ...(equipo.estado === 'Prestado' && equipo.prestado_a
+                  ? ([
+                      [
+                        'Lo tiene',
+                        equipo.responsable_nombre ??
+                          (equipo.empleado_id
+                            ? '—'
+                            : `Nadie: libre en ${etiquetaEmpresa(equipo.prestado_a)}`),
+                      ],
+                    ] as [string, string][])
+                  : []),
                 ['Propiedad', equipo.propiedad],
                 ['Sistema operativo', equipo.sistema_operativo, 'sistema_operativo'],
                 ['Licencia', equipo.licencia_tipo, 'licencia_tipo'],
