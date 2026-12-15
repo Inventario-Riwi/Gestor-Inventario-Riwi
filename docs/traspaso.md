@@ -1,11 +1,49 @@
 # Traspaso: dónde quedó RiwiStock y cómo seguir
 
 Para retomar el trabajo en otra máquina o en otra sesión sin depender de la
-memoria de nadie. Escrito el 20 de noviembre de 2026.
+memoria de nadie. Escrito el 20 de noviembre de 2026; actualizado el 15 de
+diciembre de 2026 (§ 4b y pendientes).
 
 Las fuentes de verdad siguen siendo las de `CLAUDE.md` (plan, `decisiones-0x.md`,
 `esquema.md`, `despliegue.md`). Este documento no las repite: dice **en qué
 estado está todo** y **qué falta**.
+
+---
+
+## 0. Si te sumas al proyecto
+
+Para la persona de TI que entra a ayudar con cambios:
+
+1. **Clona** el repositorio con tu cuenta corporativa y cámbiate a la rama de
+   trabajo:
+   ```bash
+   git clone https://github.com/Inventario-Riwi/Gestor-Inventario-Riwi.git
+   cd Gestor-Inventario-Riwi
+   git checkout mejoras-y-despliegue-interno
+   ```
+2. **Prepara la máquina** con § 2: Node, Docker Desktop, tu propio `.env`
+   copiado de `.env.example` y con contraseñas **nuevas, generadas por ti**.
+   Nunca uses el `.env` de otra persona ni el de producción.
+3. **Abre Claude Code en esa carpeta.** Lee `CLAUDE.md` y este documento solo.
+   Pídele lo que necesites en español; seguirá las reglas de § 7.
+4. **Antes de empezar cada cambio**, trae lo último: `git pull`.
+
+Para trabajar en paralelo sin pisarse:
+
+- **Avisa en qué vas a trabajar** antes de empezar, y no toquen las dos el
+  mismo archivo a la vez (las vistas son grandes: `InventoryView.tsx`,
+  `HandoverDocumentView.tsx`).
+- Para cambios largos, una **rama propia** que salga de
+  `mejoras-y-despliegue-interno` y se fusione cuando esté probada. Los cambios
+  pequeños pueden ir directo a la rama, después de `git pull`.
+- Ningún cambio se sube sin `npm run lint`, `npm test` (el único criterio) y,
+  si tocó la base, `npm run db:verificar`.
+- **Producción solo la actualiza una persona** a la vez (`git pull` y
+  `bash desplegar.sh` en la VM). Dos despliegues a la vez pueden chocar en las
+  migraciones.
+- Nada de contraseñas, claves, la `ENCRYPTION_KEY` ni los Excel de
+  `data/origen/` en chats, correos o commits. Si necesitas un secreto, se pide
+  por el gestor de contraseñas corporativo.
 
 ---
 
@@ -20,7 +58,7 @@ migrar **Emerald Fire** (prevista para esta semana).
 | Código | GitHub `Inventario-Riwi/Gestor-Inventario-Riwi`, rama **`mejoras-y-despliegue-interno`** (todavía no fusionada a `master`) |
 | Producción | VM de Proxmox en Medellín, carpeta `~/riwistock`, desplegada desde esa misma rama |
 | Migraciones | Hasta **0029** (`0029_reversion_de_baja.sql`) |
-| Tests | `npm test`: 261+ en verde al cierre (el número crece con cada cambio) |
+| Tests | `npm test`: 281 en verde al cierre del 9 de diciembre (el número crece con cada cambio) |
 | Manual para el equipo de TI | `docs/manual/generar-manual.cjs` (ver § 6) |
 
 ---
@@ -95,6 +133,23 @@ Por orden, con su commit o decisión para ir al detalle:
 | Listas de colaboradores y de entregables sin el tope de 200 | `GET /api/empleados/activos`, `GET /api/equipos/entregables` |
 | Equipos y periféricos como clases; filtros en un bloque; dashboard | D54, D55 en `decisiones-07.md` |
 
+## 4b. Lo que se hizo en diciembre (sin migraciones nuevas)
+
+Los dos commits están subidos a GitHub en la rama de trabajo. **Comprobar que
+la VM los tiene** (`git log -1` en `~/riwistock`); si no, `git pull` y
+`bash desplegar.sh`.
+
+| Tema | Commit | Dónde mirar |
+|---|---|---|
+| Actas: equipos y periféricos en dos bloques, cada uno con su buscador, y sin el tope de 200 | `6860e93` | `HandoverDocumentView.tsx` |
+| Buscador en los selectores grandes (colaboradores en actas, acciones, alta, onboarding, bandeja; equipos en Licencias) | `6860e93` | `SelectorBuscable.tsx`, `src/lib/buscar.ts` |
+| Licencias: el selector de equipos carga todos, página a página | `6860e93` | `LicensesView.tsx` |
+| Préstamos: al prestar se elige quién lo tiene en la empresa que lo recibe, o queda «Libre en X»; botón «Cambiar quién lo tiene»; el historial guarda a quién se entregó | `9b7bba1` | `validarTenedor` en `db/repositorios/equipos.ts`, `mutar` en `movimientos.ts`, `AccionesEquipo.tsx` |
+
+La regla del préstamo: quien lo tiene es una persona **activa** de la empresa
+que lo recibe, o alguien en «Sin clasificar» (D28). Alguien de otra empresa da
+400 y no se escribe nada. Está también en `verificar-datos.sql`.
+
 ---
 
 ## 5. Pendientes
@@ -115,6 +170,28 @@ Por orden, con su commit o decisión para ir al detalle:
       si no se ha hecho.
 - [ ] **Cuentas** que falten del equipo de TI, todas con `--temporal`.
 
+### Red y acceso a la VM (diciembre)
+
+- [ ] **SSH bloqueado.** Desde la misma red que la VM, el puerto 22 da
+      «Connection timed out» y el 443 responde. Está dentro de la VM, casi
+      seguro el firewall (`ufw`): la app entra porque Docker publica sus
+      puertos sin pasar por él. Desde la consola de Proxmox:
+      `sudo systemctl status ssh --no-pager`, `sudo ss -tlnp | grep ssh` y
+      `sudo ufw status numbered`. Si `ufw` no permite el 22 desde la red
+      de TI: `sudo ufw allow from <rango-de-TI> to any port 22 proto tcp`.
+      Mientras tanto, los comandos de producción van por la consola de Proxmox.
+- [ ] **Redes permitidas.** Se pidió habilitar la VLAN 10, la VLAN 12 y la de
+      Barranquilla. Una red ausente de `REDES_PERMITIDAS` (en el `.env` de la
+      VM) recibe **403 «Acceso restringido»**, no un error de conexión. Añadir los
+      rangos separados por espacios, sin borrar los que hay, y aplicar con
+      `sudo docker compose -f docker-compose.produccion.yml up -d caddy`. Las
+      redes que no comparten segmento con la VM necesitan además la regla de la
+      FortiGate hacia el 443. El rango de la VLAN 12 y el de Barranquilla están
+      **por confirmar** en la FortiGate: no se han supuesto.
+      Antes de añadir rangos, comprobar en `/data/acceso.log` de Caddy que
+      `remote_ip` trae IPs de las sedes y no una `172.x` de Docker: si fuera
+      lo segundo, añadir rangos no arreglaría nada.
+
 ### Infraestructura
 
 - [ ] Instalar el certificado interno (CA de Caddy) en los equipos que entran,
@@ -128,9 +205,22 @@ Por orden, con su commit o decisión para ir al detalle:
 - [ ] Un `PATCH /api/equipos/:id` sin ningún campo válido responde 500 («No
       values to set») en vez de un 400 claro. Existe desde antes; lo enseña un
       test de campos cifrados.
+- [ ] **Prestar no quita la sede, y el verificador lo marca.** `prestar`
+      deja el `sede_id` del equipo, y `verificar-datos.sql` tiene la
+      comprobación «prestados con sede propia y sin marcar». Todo préstamo hecho
+      desde la app la pone en rojo (comprobado en local con dos préstamos).
+      Existe desde la etapa 5e; no lo causó el cambio de diciembre. **Hay que
+      decidir** si el préstamo vacía la sede o si la regla se ajusta, y escribir
+      la decisión antes de tocar código.
 - [ ] Lo abierto en `docs/pendientes.md` sigue vigente.
 
 ### Limpieza de la máquina de desarrollo
+
+- [ ] **Docker en el portátil de Kevin, a medias** (diciembre): WSL2 y Docker
+      Desktop instalados, falta **reiniciar** el equipo para que arranque el
+      motor. Después: levantar la base local en el 5433, migrar y correr
+      `npm test`. Mientras tanto se trabajó con un Postgres temporal fuera del
+      repositorio.
 
 - [ ] Bases de prueba locales: `inventario_demo`, `inventario_carga`,
       `inventario_carga_2`, `inventario_carga_3`.
