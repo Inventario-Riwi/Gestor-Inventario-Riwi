@@ -26,6 +26,7 @@ import { LicensesView } from './components/LicensesView';
 import { OnboardingModal } from './components/OnboardingModal';
 import { OffboardingModal } from './components/OffboardingModal';
 import { NewDeviceModal } from './components/NewDeviceModal';
+import { BarreraErrores } from './components/BarreraErrores';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<string>('inventory');
@@ -155,6 +156,10 @@ export function App() {
         />
 
       <main className="ml-[18rem] mt-6 min-w-0 flex-1 px-6 pt-4">
+        {/* Si una vista falla al dibujarse, cae solo ella: el menú y la barra
+            siguen. `key` la reinicia al cambiar de pestaña, para que el aviso
+            no se quede pegado en la siguiente. */}
+        <BarreraErrores key={activeTab}>
           {/* Conectada: pide su resumen agregado por su cuenta. */}
           {activeTab === 'dashboard' && (
             <DashboardView
@@ -204,27 +209,34 @@ export function App() {
 
           {/* Conectada: pide sus licencias y sus equipos por su cuenta. */}
           {activeTab === 'licenses' && <LicensesView />}
+        </BarreraErrores>
         </main>
       </div>
 
-      <OnboardingModal
-        isOpen={isOnboardingModalOpen}
-        onClose={() => setIsOnboardingModalOpen(false)}
-        onAsignado={recargarResumen}
-      />
+      <BarreraErrores donde="esta ventana" onCerrar={() => setIsOnboardingModalOpen(false)}>
+        <OnboardingModal
+          isOpen={isOnboardingModalOpen}
+          onClose={() => setIsOnboardingModalOpen(false)}
+          onAsignado={recargarResumen}
+        />
+      </BarreraErrores>
 
-      <OffboardingModal
-        isOpen={empleadoSaliente !== null}
-        empleado={empleadoSaliente}
-        onClose={() => setEmpleadoSaliente(null)}
-        onCambio={recargarResumen}
-      />
+      <BarreraErrores donde="esta ventana" onCerrar={() => setEmpleadoSaliente(null)}>
+        <OffboardingModal
+          isOpen={empleadoSaliente !== null}
+          empleado={empleadoSaliente}
+          onClose={() => setEmpleadoSaliente(null)}
+          onCambio={recargarResumen}
+        />
+      </BarreraErrores>
 
-      <NewDeviceModal
-        isOpen={isNewDeviceModalOpen}
-        onClose={() => setIsNewDeviceModalOpen(false)}
-        onCreado={recargarResumen}
-      />
+      <BarreraErrores donde="esta ventana" onCerrar={() => setIsNewDeviceModalOpen(false)}>
+        <NewDeviceModal
+          isOpen={isNewDeviceModalOpen}
+          onClose={() => setIsNewDeviceModalOpen(false)}
+          onCreado={recargarResumen}
+        />
+      </BarreraErrores>
     </div>
   );
 }
