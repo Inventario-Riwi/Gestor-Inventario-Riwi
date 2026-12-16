@@ -1726,3 +1726,96 @@ describe('actas y préstamos: entregar a otra empresa es prestar (D57)', () => {
     assert.equal(esPrestamoEnActa(null, 'RIWI'), false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// D58: una entrega también documenta el Alta hecha ya a nombre de la persona
+// ---------------------------------------------------------------------------
+//
+// Desde `docs/decisiones-07.md` D58. Pasó en producción: un mouse registrado
+// directamente a nombre de alguien salía en su ficha y en la devolución, pero
+// no en «registrar una entrega ya hecha».
+
+describe('actas: firmar la entrega de un equipo dado de alta a nombre de alguien (D58)', () => {
+  const suite = ambito('d58');
+  let admin: UsuarioDePrueba;
+  let sede: string;
+  let titular: string;
+  let otra: string;
+  const creados: string[] = [];
+  let c: Cliente;
+
+  before(async () => {
+    admin = await suite.crearUsuario({ sufijo: 'admin', rol: 'admin' });
+    sede = await primeraSede();
+    titular = await crearEmpleado(`${suite.prefijo}titular`, 'RIWI');
+    otra = await crearEmpleado(`${suite.prefijo}otra`, 'RIWI');
+    c = nuevo();
+    await c.entrar(admin.email, admin.password);
+  });
+
+  after(async () => {
+    await borrarEquipos(creados);
+    await borrarEmpleados([titular, otra]);
+    await suite.limpiar();
+  });
+
+  async function alta(sufijo: string, aNombreDe: string | null) {
+    const r = await c.post('/api/equipos', {
+      categoria: 'Mouse',
+      etiqueta: `${suite.prefijo}${sufijo}`,
+      serial: `SN-${suite.prefijo}${sufijo}`,
+      estado: aNombreDe ? 'Asignado' : 'Disponible',
+      empleado_id: aNombreDe,
+      sede_id: sede,
+      empresa: 'Emerald Fire',
+    });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+    const id = (r.cuerpo as { equipo: { id: string } }).equipo.id;
+    creados.push(id);
+    return id;
+  }
+
+  const firmables = async (persona: string) =>
+    (
+      (await c.get(`/api/actas/firmables?empleado=${persona}&tipo=Entrega`)).cuerpo as {
+        equipos: { id: string }[];
+      }
+    ).equipos.map((e) => e.id);
+
+  it('registrado a nombre de la persona: sale para firmar y el acta cuelga de su Alta', async () => {
+    const id = await alta('ALTA', titular);
+    assert.ok((await firmables(titular)).includes(id), 'el equipo dado de alta a su nombre tiene que salir');
+
+    const r = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: titular, equipos: [id] });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+    const acta = (r.cuerpo as { acta: ActaLeida }).acta;
+    const altaMov = (await movimientosDe(id)).find((m) => m.tipo === 'Alta');
+    assert.equal(acta.equipos[0].movimiento_id, altaMov?.id, 'tiene que colgar del Alta');
+
+    // Firmado una vez, ya no se ofrece ni se puede firmar otra vez.
+    assert.ok(!(await firmables(titular)).includes(id));
+    const otra_vez = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: titular, equipos: [id] });
+    assert.equal(otra_vez.estado, 409);
+  });
+
+  it('dado de alta sin persona: no hay entrega que firmar', async () => {
+    const id = await alta('LIBRE', null);
+    assert.ok(!(await firmables(titular)).includes(id));
+    const r = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: titular, equipos: [id] });
+    assert.equal(r.estado, 409, JSON.stringify(r.cuerpo));
+  });
+
+  it('si después pasó a otra persona, el Alta ya no vale: se firma la asignación nueva', async () => {
+    const id = await alta('PASA', titular);
+    assert.equal((await c.post(`/api/equipos/${id}/devolver`, {})).estado, 200);
+    assert.equal((await c.post(`/api/equipos/${id}/asignar`, { empleado_id: otra })).estado, 200);
+
+    assert.ok(!(await firmables(titular)).includes(id), 'quien ya no lo tiene no lo firma');
+    const viejo = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: titular, equipos: [id] });
+    assert.equal(viejo.estado, 409, JSON.stringify(viejo.cuerpo));
+
+    assert.ok((await firmables(otra)).includes(id), 'quien lo tiene ahora sí');
+    const nuevo_ = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: otra, equipos: [id] });
+    assert.equal(nuevo_.estado, 201, JSON.stringify(nuevo_.cuerpo));
+  });
+});

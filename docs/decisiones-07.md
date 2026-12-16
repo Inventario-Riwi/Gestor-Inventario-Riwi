@@ -565,3 +565,23 @@ usuario: **la sede de un equipo prestado es la de quien lo tiene**.
   sede que decía el archivo, el mismo criterio que la de remotos.
 - §F2 cuenta `Préstamo` (→ `Prestado`) y `Retorno de préstamo` (→ `Disponible`).
   Sin ellos, prestar un equipo que ya tenía una devolución lo ponía en rojo.
+
+## D58. Una entrega también documenta el Alta hecha a nombre de la persona
+
+Visto en producción (16-dic-2026): un colaborador tenía tres equipos en su
+ficha y «Registrar una entrega ya hecha» solo ofrecía dos. El tercero, un mouse
+de Emerald Fire, se había registrado directamente a su nombre: su historial era
+solo `Alta`, sin `Asignación`. En la devolución sí salía, porque esa lista lee
+lo que la persona tiene a su nombre.
+
+- Un acta de **entrega** en modo «firmar» puede colgar del **`Alta`** del equipo
+  cuando ese Alta se hizo a nombre de la persona (`empleado_destino_id`, que ya
+  escribe `insertarConAlta`) **y** no hubo después ninguna `Asignación`,
+  `Devolución`, `Préstamo` ni `Retorno de préstamo`. Si la hubo, la entrega a
+  documentar es esa.
+- Descartado: devolver y volver a entregar el equipo para que aparezca. Dejaría
+  en el historial dos hechos que no ocurrieron.
+- Vive en una sola condición, `documentaEsteMovimiento` en
+  `db/repositorios/actas.ts`, que usan la lista de firmables y la emisión.
+- `verificar-datos.sql` §H acepta `Alta` como movimiento de un acta de entrega;
+  que sea de esa persona lo sigue comprobando el caso del extremo destino.

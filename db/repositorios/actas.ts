@@ -20,7 +20,7 @@
  *     guarda solo la FK y se lee después.
  */
 
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 import { generarPdfActa, PLANTILLA_VERSION, sha256 } from '../acta-pdf.js';
 import {
@@ -91,6 +91,40 @@ const EXTREMO_DE: Record<TipoActa, 'empleado_destino_id' | 'empleado_origen_id'>
   Entrega: 'empleado_destino_id',
   Devolución: 'empleado_origen_id',
 };
+
+/**
+ * D58. La condición de «qué movimiento documenta esta acta», en SQL.
+ *
+ * Además de `MOVIMIENTOS_DE`, una entrega puede colgar de un **`Alta` hecha ya a
+ * nombre de la persona**: el equipo se registró directamente en sus manos
+ * —formulario de alta con responsable, accesorio de su portátil— y nunca tuvo
+ * una `Asignación`. Sin esto, ese equipo está en su ficha y no aparece para
+ * firmar (pasó con un mouse en producción).
+ *
+ * Solo mientras ese Alta sea lo último que le pasó: si después hubo una
+ * asignación, una devolución o un préstamo, la entrega a documentar es esa y no
+ * el Alta. El `empleado_destino_id` del Alta (lo escribe `insertarConAlta`) es
+ * lo que la ata a la persona, igual que en una Asignación.
+ *
+ * SQL crudo con la tabla calificada a mano y la subconsulta con alias propio:
+ * es una subconsulta correlacionada, el caso en que la interpolación de
+ * drizzle falla sin avisar (CLAUDE.md).
+ */
+function documentaEsteMovimiento(tipo: TipoActa) {
+  const tipos = sql`movimientos.tipo IN (${sql.join(
+    MOVIMIENTOS_DE[tipo].map((t) => sql`${t}`),
+    sql`, `,
+  )})`;
+  if (tipo !== 'Entrega') return tipos;
+  return sql`(${tipos} OR (
+    movimientos.tipo = 'Alta'
+    AND NOT EXISTS (
+      SELECT 1 FROM movimientos AS posterior
+       WHERE posterior.equipo_id = movimientos.equipo_id
+         AND posterior.tipo IN ('Asignación', 'Devolución', 'Préstamo', 'Retorno de préstamo')
+    )
+  ))`;
+}
 
 /** Y qué operación lo crea, en modo `ejecutar`. */
 const OPERACION_DE: Record<TipoActa, Operacion> = {
@@ -303,7 +337,7 @@ async function buscarMovimiento(
     .where(
       and(
         eq(movimientos.equipo_id, equipoId),
-        inArray(movimientos.tipo, [...MOVIMIENTOS_DE[tipo]]),
+        documentaEsteMovimiento(tipo),
         eq(movimientos[extremo], persona.id),
       ),
     )
@@ -775,7 +809,6 @@ export async function recalcularHash(id: string, bd: BD = db) {
  * se emitiría contra el nuevo, que sí la tiene.
  */
 export async function firmables(empleadoId: string, tipo: TipoActa, bd: BD = db) {
-  const tipos = MOVIMIENTOS_DE[tipo];
   const extremo = EXTREMO_DE[tipo];
 
   // SQL crudo con las tablas calificadas a mano: hay subconsulta correlacionada
@@ -800,10 +833,7 @@ export async function firmables(empleadoId: string, tipo: TipoActa, bd: BD = db)
              movimientos.id AS movimiento_id, movimientos.fecha
         FROM movimientos
         JOIN equipos ON equipos.id = movimientos.equipo_id
-       WHERE movimientos.tipo IN (${sql.join(
-         tipos.map((t) => sql`${t}`),
-         sql`, `,
-       )})
+       WHERE ${documentaEsteMovimiento(tipo)}
          AND movimientos.${sql.raw(extremo)} = ${empleadoId}
        ORDER BY movimientos.equipo_id, movimientos.fecha DESC, movimientos.created_at DESC
     ) ultimo

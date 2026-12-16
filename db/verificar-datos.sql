@@ -562,8 +562,12 @@ JOIN movimientos m ON m.id = ae.movimiento_id
 -- D57: entregar un equipo de otra empresa es un Préstamo, y devolverlo un
 -- Retorno de préstamo. Siguen siendo entrega y devolución, y siguen sin
 -- poder cruzarse.
+--
+-- D58: una entrega también puede colgar del Alta con la que el equipo se
+-- registró ya a nombre de la persona. Que sea esa persona lo comprueba el caso
+-- de abajo (extremo destino), igual que con una Asignación.
 WHERE NOT (
-  (a.tipo = 'Entrega' AND m.tipo IN ('Asignación', 'Préstamo')) OR
+  (a.tipo = 'Entrega' AND m.tipo IN ('Asignación', 'Préstamo', 'Alta')) OR
   (a.tipo = 'Devolución' AND m.tipo IN ('Devolución', 'Retorno de préstamo'))
 );
 
