@@ -141,10 +141,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-surface-alt text-ink flex flex-col font-sans antialiased selection:bg-brand selection:text-white">
      <Header
-      activeTab={activeTab}
       setActiveTab={setActiveTab}
-      searchTerm={searchTerm}
-      setSearchTerm={setSearchTerm}
       onOpenOnboardingModal={() => setIsOnboardingModalOpen(true)}
       onCerrarSesion={handleCerrarSesion}
     />
