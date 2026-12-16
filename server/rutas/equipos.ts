@@ -525,7 +525,11 @@ export function registrarRutasEquipos(app: Express): void {
         ip: req.ip ?? null,
       });
       if (!equipo) throw noEncontrado('Equipo');
-      res.json({ equipo });
+      // La ficha completa, como la ruta del tenedor: quien guarda la pinta
+      // justo después. La fila de `actualizar` no trae `motivos_revision`, y
+      // NotasEquipo y ResolverMotivos la pasaban tal cual a la ficha: la página
+      // se quedaba en blanco al guardar (producción, 16-dic-2026).
+      res.json({ equipo: (await repoEquipos.porId(id)) ?? equipo });
     }),
   );
 

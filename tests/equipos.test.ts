@@ -1170,6 +1170,24 @@ describe('ficha: editar los datos del equipo y leer su historial', () => {
     assert.ok(!('marca' in despues), 'marca no se tocó y aparece igual');
   });
 
+  // Pasó en producción (16-dic-2026): guardar las notas dejaba la página en
+  // blanco. El PATCH devolvía la fila sin `motivos_revision`, NotasEquipo la
+  // pasaba tal cual a la ficha y ResolverMotivos hacía `.includes` sobre
+  // undefined. La respuesta tiene que ser la misma ficha que da el GET: es lo
+  // que promete el tipo del cliente (`EquipoConMotivos`).
+  it('guardar devuelve la ficha completa, la misma forma que leerla', async () => {
+    const id = await crear('FORMA');
+    const r = await c.patch(`/api/equipos/${id}`, { notas: 'nota de prueba' });
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+    const guardado = (r.cuerpo as { equipo: Record<string, unknown> }).equipo;
+    assert.ok(Array.isArray(guardado.motivos_revision), 'el PATCH no trae motivos_revision');
+
+    const leido = ((await c.get(`/api/equipos/${id}`)).cuerpo as { equipo: Record<string, unknown> }).equipo;
+    assert.deepEqual(Object.keys(guardado).sort(), Object.keys(leido).sort(),
+      'el PATCH y el GET no devuelven la misma ficha');
+    assert.equal(guardado.notas, 'nota de prueba');
+  });
+
   it('el historial lista el movimiento con los nombres, lo más reciente arriba', async () => {
     const id = await crear('HIST');
     const asignar = await c.post(`/api/equipos/${id}/asignar`, { empleado_id: persona });
