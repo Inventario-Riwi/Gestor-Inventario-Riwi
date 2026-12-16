@@ -32,6 +32,7 @@ import {
   CHEQUEO_ITEMS,
   type ItemChequeo,
   DECLARACION,
+  esPrestamoEnActa,
   FIRMAS,
   LOGO_ALTO,
   LOGO_RATIO,
@@ -408,7 +409,9 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
             e.categoria,
             [e.marca, e.modelo].filter(Boolean).join(' '),
             oHueco(e.serial),
-            e.empresa,
+            // D57: el equipo es de otra empresa que la del acta, así que se
+            // entrega (o se devuelve) como préstamo. Sale de la instantánea.
+            esPrestamoEnActa(e.empresa, acta.empresa) ? `${e.empresa} (préstamo)` : e.empresa,
             oHueco(e.accesorios),
             oHueco(e.comentarios),
           ]

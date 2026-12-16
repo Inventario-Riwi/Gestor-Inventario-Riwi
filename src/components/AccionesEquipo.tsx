@@ -9,7 +9,8 @@ import type {
   Prestatario,
   Sede,
 } from '../types';
-import { PRESTATARIOS } from '../types';
+import { esPrestamoEnActa, PRESTATARIOS } from '../types';
+import { etiquetaEmpresa } from '../lib/empresas';
 import { api, ErrorApi } from '../lib/api';
 import { useConfirmacion } from './Confirmacion';
 import { nombreVisible } from '../lib/nombre-equipo';
@@ -163,6 +164,8 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
   const candidatosEn = (empresa: string) =>
     empleados.filter((e) => e.empresa === empresa || e.empresa === 'Sin clasificar');
   const prestadoAHoy = equipo.prestado_a ?? '';
+  /** La persona elegida en «Asignar», para avisar si será un préstamo (D57). */
+  const receptor = empleados.find((e) => e.id === empleadoId) ?? null;
 
   const guardarTenedor = async () => {
     setEnviando(true);
@@ -186,6 +189,11 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
       let r;
       if (op === 'asignar') r = await api.asignar(equipo.id, empleadoId);
       else if (op === 'devolver') r = await api.devolver(equipo.id, null, enRemoto ? sedeId : null);
+      // D57: recuperar un préstamo que está en casa de un remoto pide a qué sede
+      // regresa, como devolver. El endpoint de devolver lo resuelve: devolver
+      // un equipo prestado ES recuperarlo, y ese sí acepta la sede.
+      else if (op === 'recuperar_prestamo' && enRemoto)
+        r = await api.devolver(equipo.id, null, sedeId);
       else if (op === 'trasladar')
         r = await api.trasladar(equipo.id, sedeId, {
           transportadora: transportadora.trim() || null,
@@ -242,7 +250,7 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
     const t = de(op);
     // Devolver lo que está en casa de un remoto pide a qué sede regresa: el
     // formulario de abajo, cuyo botón ya es la confirmación.
-    if (t.requiere || (op === 'devolver' && enRemoto)) {
+    if (t.requiere || ((op === 'devolver' || op === 'recuperar_prestamo') && enRemoto)) {
       setAbierta(op);
       setCambiandoTenedor(false);
       setEmpleadoId('');
@@ -499,6 +507,16 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
             pista="Nombre, cargo, empresa o cédula…"
             claseBoton="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-brand"
           />
+          {/* D57: la regla la aplica el servidor; esto solo avisa antes. */}
+          {receptor && esPrestamoEnActa(equipo.empresa, receptor.empresa) && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-3 py-1.5">
+              Este equipo es de <strong>{etiquetaEmpresa(equipo.empresa)}</strong> y{' '}
+              {receptor.nombre} es de <strong>{etiquetaEmpresa(receptor.empresa)}</strong>: queda
+              registrado como <strong>préstamo</strong> a {etiquetaEmpresa(receptor.empresa)}, con{' '}
+              {receptor.nombre} como quien lo tiene.
+              {equipo.estado === 'Reservado' && ' Un préstamo solo sale de un equipo disponible: libera la reserva primero.'}
+            </p>
+          )}
           <Botonera
             enviando={enviando}
             puede={Boolean(empleadoId)}
@@ -510,7 +528,7 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
       )}
 
       {/* Trasladar: hace falta a dónde, y los datos del envío son opcionales */}
-      {abierta === 'devolver' && enRemoto && (
+      {(abierta === 'devolver' || abierta === 'recuperar_prestamo') && enRemoto && (
         <div className="bg-surface-alt border border-line rounded-lg p-3 space-y-2">
           <label className="block text-xs font-medium text-ink">
             El equipo está en casa de {equipo.responsable_nombre ?? 'su responsable'}. ¿A qué sede
@@ -537,8 +555,8 @@ export const AccionesEquipo: React.FC<AccionesEquipoProps> = ({ equipo, onHecho 
             enviando={enviando}
             puede={Boolean(sedeId)}
             onCancelar={() => setAbierta(null)}
-            onAceptar={() => void ejecutar('devolver')}
-            texto="Registrar devolución"
+            onAceptar={() => void ejecutar(abierta)}
+            texto={abierta === 'recuperar_prestamo' ? 'Recuperar el préstamo' : 'Registrar devolución'}
           />
         </div>
       )}

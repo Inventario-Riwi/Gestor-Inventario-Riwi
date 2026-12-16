@@ -391,7 +391,8 @@ JOIN LATERAL (
   SELECT m.tipo
     FROM movimientos m
    WHERE m.equipo_id = e.id
-     AND m.tipo IN ('Asignación', 'Devolución', 'Reserva', 'Liberación', 'Baja', 'Reversión de baja')
+     AND m.tipo IN ('Asignación', 'Devolución', 'Reserva', 'Liberación', 'Baja', 'Reversión de baja',
+                    'Préstamo', 'Retorno de préstamo')
    ORDER BY m.fecha DESC, m.created_at DESC
    LIMIT 1
 ) ult ON true
@@ -403,6 +404,11 @@ WHERE e.estado <> CASE ult.tipo
                     WHEN 'Baja'       THEN 'De baja'
                     -- D52: una baja revertida deja el equipo disponible.
                     WHEN 'Reversión de baja' THEN 'Disponible'
+                    -- D57: sin estos dos, prestar un equipo que ya tenía una
+                    -- devolución lo ponía en rojo (su último movimiento
+                    -- contado era la devolución, que dice «Disponible»).
+                    WHEN 'Préstamo' THEN 'Prestado'
+                    WHEN 'Retorno de préstamo' THEN 'Disponible'
                   END::estado_equipo;
 
 -- La otra cara: el responsable tiene que ser el de la última asignación.
@@ -552,8 +558,14 @@ SELECT 'H', 'actas cuyo movimiento no concuerda con su tipo', count(*)
 FROM actas_equipos ae
 JOIN actas a ON a.id = ae.acta_id
 JOIN movimientos m ON m.id = ae.movimiento_id
-WHERE m.tipo <> CASE a.tipo WHEN 'Entrega' THEN 'Asignación'
-                            WHEN 'Devolución' THEN 'Devolución' END::tipo_movimiento;
+--
+-- D57: entregar un equipo de otra empresa es un Préstamo, y devolverlo un
+-- Retorno de préstamo. Siguen siendo entrega y devolución, y siguen sin
+-- poder cruzarse.
+WHERE NOT (
+  (a.tipo = 'Entrega' AND m.tipo IN ('Asignación', 'Préstamo')) OR
+  (a.tipo = 'Devolución' AND m.tipo IN ('Devolución', 'Retorno de préstamo'))
+);
 
 -- El acta es de la persona que aparece en el extremo correcto del movimiento.
 -- Sin esto, el acta de Ana podría colgar de la entrega que se le hizo a Luis.
@@ -568,12 +580,12 @@ WHERE a.empleado_id IS DISTINCT FROM
 
 -- El formato pasó a ser `PREFIJO-0000`, una serie por empresa y sin año (D40).
 --
--- **Dos prefijos y no tres**: `SC` se retiró en la 5f-2 (D42). Si aparece uno,
--- es que alguien emitió un acta sin remitente por un camino que se saltó la
--- guarda, y eso hay que verlo.
+-- Tres prefijos: RIWI, BBL y EF (Emerald Fire, D56). `SC` se retiró en la 5f-2
+-- (D42): si aparece, es que alguien emitió un acta sin remitente por un camino
+-- que se saltó la guarda, y eso hay que verlo.
 INSERT INTO hallazgo
 SELECT 'H', 'consecutivos con formato inesperado', count(*)
-FROM actas a WHERE a.consecutivo !~ '^(RIWI|BBL)-\d{4,}$';
+FROM actas a WHERE a.consecutivo !~ '^(RIWI|BBL|EF)-\d{4,}$';
 
 -- Nadie puede emitir un acta sin empresa (D42). Lo impone una guarda en el
 -- repositorio y el tipo de `PREFIJO_CONSECUTIVO`; aquí se comprueba que lo
@@ -588,17 +600,6 @@ FROM actas a WHERE a.empresa = 'Sin clasificar';
 INSERT INTO hallazgo
 SELECT 'H', 'contador de una serie que no puede emitir', count(*)
 FROM actas_consecutivo c WHERE c.empresa = 'Sin clasificar';
-
--- Emerald Fire (0021) es empresa pero no emite: no tiene formato aprobado. Lo
--- impide `EmpresaSinFormato` en el repositorio; aquí, que lo cargado lo cumple.
--- Cuando tenga formato, estas dos líneas se van con el cambio que le da prefijo.
-INSERT INTO hallazgo
-SELECT 'H', 'actas de una empresa sin formato aprobado', count(*)
-FROM actas a WHERE a.empresa = 'Emerald Fire';
-
-INSERT INTO hallazgo
-SELECT 'H', 'contador de una empresa sin formato aprobado', count(*)
-FROM actas_consecutivo c WHERE c.empresa = 'Emerald Fire';
 
 -- 0024: los conjuntos no forman ciclos. La CHECK solo impide A→A; A→B→A lo
 -- impide que el importador cuelgue partes de computadores y nunca al revés,
@@ -670,6 +671,7 @@ FROM actas a
 WHERE split_part(a.consecutivo, '-', 1) <> CASE a.empresa
         WHEN 'RIWI' THEN 'RIWI'
         WHEN 'BBL Labs' THEN 'BBL'
+        WHEN 'Emerald Fire' THEN 'EF'
         -- Sin rama por defecto a propósito: `Sin clasificar` da NULL, el
         -- `<>` no es cierto y la fila NO cae aquí. La cuenta el caso de
         -- arriba, que es el que sabe qué decir de ella.
@@ -689,7 +691,7 @@ FROM (
          max(substring(a.consecutivo from '\d+$')::int) AS maximo,
          min(substring(a.consecutivo from '\d+$')::int) AS minimo
     FROM actas a
-   WHERE a.consecutivo ~ '^(RIWI|BBL)-\d+$'
+   WHERE a.consecutivo ~ '^(RIWI|BBL|EF)-\d+$'
    GROUP BY 1
 ) x
 WHERE x.minimo <> 0 OR x.maximo <> x.emitidas - 1;
@@ -815,14 +817,27 @@ FROM (
   HAVING count(DISTINCT e.empresa) > 1
 ) x;
 
--- Un equipo prestado que no dice dónde está no es raro —el prestatario lo
--- tiene—, pero uno prestado Y con sede propia sí: o volvió y nadie lo registró,
--- o la sede es la del dueño y no la de quien lo usa. Solo se avisa de los que
--- además no están marcados.
+-- D57: la sede de un equipo prestado es la de quien lo tiene. Lo deja así
+-- `mutar` al prestar, `fijarTenedor` al cambiar de manos y
+-- `moverEquiposConResponsable` cuando la persona cambia de sede.
+--
+-- Sustituye a «prestados con sede propia y sin marcar», que daba por error
+-- cualquier sede en un prestado y ponía en rojo todo préstamo hecho desde la
+-- aplicación.
+--
+-- Solo los préstamos hechos por la aplicación —con un movimiento Préstamo—, y
+-- solo con tenedor que tenga sede: lo importado trae la sede que decía el
+-- archivo, el mismo criterio que la comprobación de remotos. Un préstamo
+-- «libre en X», sin tenedor, no tiene persona que diga dónde está.
 INSERT INTO hallazgo
-SELECT 'I', 'prestados con sede propia y sin marcar', count(*)
+SELECT 'I', 'prestados que no estan en la sede de quien los tiene', count(*)
 FROM equipos e
-WHERE e.estado = 'Prestado' AND e.sede_id IS NOT NULL AND NOT e.requiere_revision;
+JOIN empleados p ON p.id = e.empleado_id
+WHERE e.estado = 'Prestado'
+  AND p.sede_id IS NOT NULL
+  AND e.sede_id IS DISTINCT FROM p.sede_id
+  AND NOT e.requiere_revision
+  AND EXISTS (SELECT 1 FROM movimientos m WHERE m.equipo_id = e.id AND m.tipo = 'Préstamo');
 
 -- ===========================================================================
 

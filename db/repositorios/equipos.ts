@@ -32,6 +32,7 @@ import {
   type OperacionResolutoria,
 } from '../motivos.js';
 import * as repoAuditoria from './auditoria.js';
+import { seguirAlTenedor } from './traslados-internos.js';
 import {
   empleados,
   empresaEmpleado,
@@ -574,6 +575,9 @@ export async function fijarTenedor(
         estado: equipos.estado,
         empleado_id: equipos.empleado_id,
         prestado_a: equipos.prestado_a,
+        sede_id: equipos.sede_id,
+        etiqueta: equipos.etiqueta,
+        serial: equipos.serial,
       })
       .from(equipos)
       .where(eq(equipos.id, id))
@@ -583,6 +587,16 @@ export async function fijarTenedor(
     if (empleadoId) await validarTenedor(tx, empleadoId, actual.prestado_a);
 
     await tx.update(equipos).set({ empleado_id: empleadoId }).where(eq(equipos.id, id));
+    // D57: el equipo prestado está en la sede de quien lo tiene. Quitar el
+    // tenedor («libre en X») no lo mueve: no hay persona que diga dónde está.
+    if (empleadoId) {
+      await seguirAlTenedor(
+        tx,
+        { id, sede_id: actual.sede_id, nombre: actual.etiqueta ?? actual.serial ?? 'El equipo' },
+        empleadoId,
+        contexto,
+      );
+    }
     const [fila] = await tx.select(CAMPOS_PUBLICOS).from(equipos).where(eq(equipos.id, id));
     if (!fila) return null;
     const motivos = await tx

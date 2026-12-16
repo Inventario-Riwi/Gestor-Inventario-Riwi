@@ -106,6 +106,9 @@ function traducir(e: unknown): never {
   }
   if (e instanceof repoMovimientos.FaltaDato) throw new ErrorHttp(400, e.message);
   if (e instanceof repoEquipos.TenedorNoValido) throw new ErrorHttp(400, e.message);
+  // D57: prestar lleva el equipo a la sede de quien lo tiene, y no puede si
+  // ya está viajando. 409: el equipo está en un estado que lo impide.
+  if (e instanceof repoMovimientos.EquipoEnTraslado) throw new ErrorHttp(409, e.message);
   if (e instanceof repoMovimientos.EquipoNoEncontrado) throw noEncontrado('Equipo');
 
   if (e instanceof repoMovimientos.MovimientoNoEncontrado) throw noEncontrado('Movimiento');

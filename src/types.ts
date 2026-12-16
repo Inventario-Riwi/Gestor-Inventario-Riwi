@@ -303,6 +303,12 @@ import { PREFIJO_CONSECUTIVO, type EmpresaQueEmite } from '../db/acta-formato';
 export { CHEQUEO_ITEMS } from '../db/acta-formato';
 
 /**
+ * D57: ¿esta fila del acta es un préstamo? La misma función que usa el PDF, para
+ * que la pantalla y el documento no puedan decir cosas distintas.
+ */
+export { esPrestamoEnActa } from '../db/acta-formato';
+
+/**
  * Las empresas que pueden emitir un acta (D42). **Sale del formato**, no es una
  * lista escrita aquí: si mañana entra una tercera, el desplegable la ofrece sin
  * que nadie se acuerde de este fichero.

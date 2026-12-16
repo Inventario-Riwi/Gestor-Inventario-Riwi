@@ -661,6 +661,29 @@ export async function ponerSede(empleadoId: string, sedeId: string): Promise<voi
   await db.update(empleados).set({ sede_id: sedeId }).where(eq(empleados.id, empleadoId));
 }
 
+/**
+ * Estado, prestatario, tenedor y sede de un equipo, leídos de la base (D57).
+ * Las cuatro cosas que un préstamo mueve a la vez.
+ */
+export async function prestamoDe(equipoId: string): Promise<{
+  estado: string;
+  prestado_a: string | null;
+  empleado_id: string | null;
+  sede_id: string | null;
+} | null> {
+  const r = await db.execute<{
+    estado: string;
+    prestado_a: string | null;
+    empleado_id: string | null;
+    sede_id: string | null;
+  }>(
+    sql`SELECT equipos.estado::text AS estado, equipos.prestado_a::text AS prestado_a,
+               equipos.empleado_id, equipos.sede_id
+          FROM equipos WHERE equipos.id = ${equipoId}`,
+  );
+  return r.rows[0] ?? null;
+}
+
 /** El estado actual de un equipo, leído de la base y no de la respuesta. */
 export async function estadoDe(equipoId: string): Promise<string | null> {
   const r = await db.execute<{ estado: string }>(

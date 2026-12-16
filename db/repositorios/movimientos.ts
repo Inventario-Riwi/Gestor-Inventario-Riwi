@@ -22,7 +22,7 @@
  * mismo equipo pasarían las dos y dejarían dos movimientos `Baja`.
  */
 
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { db, type BD, type Ejecutor } from '../cliente.js';
@@ -32,12 +32,45 @@ import {
   EquipoNoAsignable,
   EquipoDeUsoExclusivo,
   bloqueadaPorUso,
+  operacionesDesde,
+  TransicionIlegal,
   type EstadoEquipo,
   type Operacion,
   type TipoMovimiento,
 } from '../transiciones.js';
 import * as repoAuditoria from './auditoria.js';
 import { retirarMotivosResueltos, validarTenedor } from './equipos.js';
+import {
+  EquipoEnTraslado,
+  sedeDe,
+  sedeRemota,
+  tieneTrasladoAbierto,
+  trasladar,
+  type Tx,
+} from './traslados-internos.js';
+
+// Se lanzaba desde aquí antes de D57 y las rutas lo buscan aquí.
+export { EquipoEnTraslado };
+
+/**
+ * D57. ¿Entregar este equipo a esta persona es un préstamo?
+ *
+ * Lo es cuando el equipo es de una empresa conocida y la persona de OTRA. La
+ * empresa de la persona tiene que ser también un prestatario posible: es a
+ * quien se le presta. `Sin clasificar` no presta ni recibe —es la falta del
+ * dato (D28)—, así que con ella se asigna como siempre.
+ */
+function prestatarioSiOtraEmpresa(
+  empresaEquipo: string | null,
+  empresaPersona: string | null,
+): (typeof prestatario.enumValues)[number] | null {
+  if (!empresaEquipo || !empresaPersona) return null;
+  if (empresaEquipo === 'Sin clasificar' || empresaPersona === 'Sin clasificar') return null;
+  if (empresaEquipo === empresaPersona) return null;
+  return (prestatario.enumValues as readonly string[]).includes(empresaPersona)
+    ? (empresaPersona as (typeof prestatario.enumValues)[number])
+    : null;
+}
 
 /** Lo que la operación necesita saber además del equipo. */
 export interface DatosMutacion {
@@ -136,12 +169,27 @@ export async function mutar(
         uso_exclusivo: equipos.uso_exclusivo,
         etiqueta: equipos.etiqueta,
         serial: equipos.serial,
+        // D57: de quién es, para saber si entregarlo es un préstamo.
+        empresa: equipos.empresa,
       })
       .from(equipos)
       .where(eq(equipos.id, equipoId))
       .for('update');
 
     if (!actual) throw new EquipoNoEncontrado(equipoId);
+    const nombreEquipo = actual.etiqueta ?? actual.serial ?? 'El equipo';
+
+    /**
+     * D57. Devolver un equipo prestado es recuperarlo.
+     *
+     * Quien lo tiene en préstamo lo devuelve igual que uno asignado —por el
+     * botón, por el offboarding o por un acta de devolución—, y lo que tiene
+     * que pasar es que vuelva a su empresa dueña. Antes de `comprobarTransicion`,
+     * que con `devolver` sobre `Prestado` daría un 409.
+     */
+    if (operacion === 'devolver' && actual.estado === 'Prestado') {
+      return mutar('recuperar_prestamo', equipoId, datos, contexto, tx);
+    }
 
     // Lanza TransicionIlegal, que la capa HTTP traduce a 409.
     const t = comprobarTransicion(operacion, actual.estado);
@@ -172,6 +220,39 @@ export async function mutar(
         operacion,
         actual.etiqueta ?? actual.serial ?? 'El equipo',
       );
+    }
+
+    /**
+     * D57. Asignar a alguien de otra empresa es prestar.
+     *
+     * Después de las comprobaciones de `asignar` —estado, uso exclusivo,
+     * infraestructura—, para que un equipo que no se podía asignar tampoco se
+     * cuele como préstamo. Una sola regla aquí, y no una en cada camino que
+     * asigna: el botón, el onboarding y el acta pasan todos por esta función.
+     *
+     * El préstamo sale solo de `Disponible` (D32). Un `Reservado` de otra
+     * empresa se libera primero, y el 409 lo dice con el nombre del equipo.
+     */
+    if (operacion === 'asignar' && datos.empleado_id) {
+      const [persona] = await tx
+        .select({ empresa: empleados.empresa })
+        .from(empleados)
+        .where(eq(empleados.id, datos.empleado_id));
+      const prestarA = prestatarioSiOtraEmpresa(actual.empresa, persona?.empresa ?? null);
+      if (prestarA) {
+        if (actual.estado !== 'Disponible') {
+          throw new TransicionIlegal(
+            'prestar',
+            actual.estado,
+            `${nombreEquipo} es de ${actual.empresa} y la persona es de ${prestarA}, así que ` +
+              `se entrega como préstamo, y un préstamo solo sale de un equipo disponible. ` +
+              `Libera la reserva primero.`,
+            ['Disponible'],
+            operacionesDesde(actual.estado),
+          );
+        }
+        return mutar('prestar', equipoId, { ...datos, prestado_a: prestarA }, contexto, tx);
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -248,7 +329,11 @@ export async function mutar(
     // - Devolver un equipo que está en Remoto pide a qué sede regresa, y deja
     //   un traslado ABIERTO hacia ella: está viajando hasta que la sede
     //   confirme que llegó. Sin esto quedaría «Disponible» en casa de alguien
-    //   que ya no lo tiene, que es un equipo perdido.
+    //   que ya no lo tiene, que es un equipo perdido. Lo mismo al recuperar un
+    //   préstamo que estaba en Remoto (D57).
+    // - Prestar con tenedor lleva el equipo a la sede de esa persona, sea
+    //   oficina o Remoto (D57): la sede de un prestado es la de quien lo tiene.
+    //   Un préstamo «libre en X», sin tenedor, se queda donde estaba.
     const remota = await sedeRemota(tx);
     const empleadoDestino =
       operacion === 'asignar' && datos.empleado_id
@@ -264,9 +349,14 @@ export async function mutar(
       empleadoDestino?.sede_id === remota &&
       actual.sede_id !== remota;
     const vuelveDeRemoto =
-      remota !== null && operacion === 'devolver' && !datos.en_cadena && actual.sede_id === remota;
+      remota !== null &&
+      (operacion === 'devolver' || operacion === 'recuperar_prestamo') &&
+      !datos.en_cadena &&
+      actual.sede_id === remota;
+    const sedeDelTenedor = tenedor ? await sedeDe(tx, tenedor) : null;
+    const sigueAlTenedor = sedeDelTenedor !== null && sedeDelTenedor !== actual.sede_id;
 
-    if (vaARemoto || vuelveDeRemoto) {
+    if (vaARemoto || vuelveDeRemoto || sigueAlTenedor) {
       if (await tieneTrasladoAbierto(tx, equipoId)) {
         throw new FaltaDato(
           'El equipo tiene un traslado en curso. Hay que confirmar su llegada antes de moverlo otra vez.',
@@ -370,6 +460,13 @@ export async function mutar(
         observaciones: 'Regresa de la residencia de un remoto tras la devolución.',
       });
     }
+    if (sigueAlTenedor && sedeDelTenedor) {
+      await trasladar(tx, equipoId, actual.sede_id, sedeDelTenedor, contexto, {
+        confirmado: true,
+        observaciones: 'Prestado: queda en la sede de quien lo tiene.',
+      });
+      despues = { ...despues, sede_id: sedeDelTenedor };
+    }
 
     // -----------------------------------------------------------------------
     // 3. La auditoría, aquí y no después
@@ -408,96 +505,6 @@ export async function mutar(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Remotos: la ubicación del equipo sigue a la de su responsable
-// ---------------------------------------------------------------------------
-
-type Tx = Parameters<Parameters<BD['transaction']>[0]>[0];
-
-/**
- * El id de la sede «Remoto», o `null` si no existe. Se reconoce por no tener
- * ciudad —la semilla lo dice: «Remoto no es un lugar»—, no por el nombre, que
- * es lo mismo que hace la ficha del colaborador.
- */
-async function sedeRemota(tx: Ejecutor): Promise<string | null> {
-  const [fila] = await tx
-    .select({ id: sedes.id })
-    .from(sedes)
-    .where(isNull(sedes.ciudad))
-    .limit(1);
-  return fila?.id ?? null;
-}
-
-async function tieneTrasladoAbierto(tx: Ejecutor, equipoId: string): Promise<boolean> {
-  const [fila] = await tx
-    .select({ id: movimientos.id })
-    .from(movimientos)
-    .where(
-      and(
-        eq(movimientos.equipo_id, equipoId),
-        eq(movimientos.tipo, 'Traslado'),
-        isNull(movimientos.fecha_confirmacion),
-      ),
-    )
-    .limit(1);
-  return Boolean(fila);
-}
-
-/**
- * Un Traslado escrito por la aplicación, no pedido a mano.
- *
- * `confirmado`: el equipo ya está allí —se le entregó en la mano a quien
- * vive en ese sitio—, así que el traslado nace cerrado y la sede se mueve en
- * el acto. Sin confirmar, queda viajando y la sede cambia al confirmar la
- * llegada, como cualquier traslado (D13).
- */
-async function trasladar(
-  tx: Tx,
-  equipoId: string,
-  origen: string | null,
-  destino: string,
-  contexto: { usuarioId: string; ip: string | null },
-  opciones: { confirmado: boolean; observaciones: string },
-) {
-  if (origen === destino) return;
-  const [mov] = await tx
-    .insert(movimientos)
-    .values({
-      equipo_id: equipoId,
-      tipo: 'Traslado',
-      sede_origen_id: origen,
-      sede_destino_id: destino,
-      usuario_app_id: contexto.usuarioId,
-      observaciones: opciones.observaciones,
-      fecha_confirmacion: opciones.confirmado ? sql`now()` : null,
-    })
-    .returning({ id: movimientos.id });
-  if (opciones.confirmado) {
-    await tx.update(equipos).set({ sede_id: destino }).where(eq(equipos.id, equipoId));
-  }
-  await repoAuditoria.registrar(
-    {
-      tabla: 'equipos',
-      registro_id: equipoId,
-      accion: opciones.confirmado ? 'seguir_al_responsable' : 'regresar_de_remoto',
-      usuario_app_id: contexto.usuarioId,
-      ip: contexto.ip,
-      antes: { sede_id: origen },
-      despues: { sede_id: opciones.confirmado ? destino : origen, movimiento_id: mov.id },
-    },
-    tx,
-  );
-}
-
-/** Un equipo del responsable no se pudo mover porque ya estaba viajando. */
-export class EquipoEnTraslado extends Error {
-  constructor(public readonly etiquetas: string[]) {
-    super(
-      `No se puede cambiar la sede: ${etiquetas.join(', ')} tiene${etiquetas.length === 1 ? '' : 'n'} un traslado en curso. Hay que confirmarlo primero.`,
-    );
-  }
-}
-
 /**
  * Cuando una persona cambia de sede, sus equipos asignados van con ella: un
  * Traslado confirmado por cada uno, en la transacción que se le pase —la misma
@@ -515,7 +522,8 @@ export async function moverEquiposConResponsable(
   const suyos = await tx
     .select({ id: equipos.id, sede_id: equipos.sede_id, etiqueta: equipos.etiqueta, serial: equipos.serial })
     .from(equipos)
-    .where(and(eq(equipos.empleado_id, empleadoId), eq(equipos.estado, 'Asignado')))
+    // D57: los prestados que tiene en la mano también la siguen.
+    .where(and(eq(equipos.empleado_id, empleadoId), inArray(equipos.estado, ['Asignado', 'Prestado'])))
     .for('update');
   const aMover = suyos.filter((e) => e.sede_id !== nuevaSede);
 

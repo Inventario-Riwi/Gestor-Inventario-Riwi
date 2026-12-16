@@ -30,8 +30,10 @@
  * `docs/pendientes.md`.
  */
 export const PLANTILLA_VERSION: Record<TipoActa, string> = {
-  Entrega: '1',
-  Devolución: '1-borrador',
+  // `2` (D57): la columna «Propietario» marca los préstamos. La redacción
+  // legal es la misma; cambian los bytes, y con ellos el hash.
+  Entrega: '2',
+  Devolución: '2-borrador',
 };
 
 export type TipoActa = 'Entrega' | 'Devolución';
@@ -59,9 +61,9 @@ export type EmpresaActa = 'RIWI' | 'BBL Labs' | 'Emerald Fire' | 'Sin clasificar
  * encabezado. Es el mismo criterio que `delEntorno`: un acta con un espacio en
  * blanco no se firma por error; una con el logo de la otra empresa, sí.
  *
- * `Emerald Fire` tampoco tiene logo, y por el mismo motivo: no hay formato
- * aprobado para ella. Hoy no llega a pintarse, porque `puedeEmitir` la deja
- * fuera; cuando tenga formato, entra su logo y sube `PLANTILLA_VERSION`.
+ * `Emerald Fire` emite (D56) pero **todavía no tiene logo**, y eso no la
+ * bloquea: el encabezado reserva el alto y lo deja en blanco. Cuando llegue el
+ * PNG, va aquí, su ratio abajo, y sube `PLANTILLA_VERSION`.
  */
 export const LOGOS: Record<EmpresaActa, string | null> = {
   RIWI: 'assets/logos/logo-riwi.png',
@@ -143,11 +145,10 @@ export const SECCION_HISTORIAL = {
  * `Sin clasificar` no compila. Un `Record<EmpresaActa, string>` con las tres
  * dejaba la puerta abierta a que alguien la usara sin enterarse.
  *
- * `Emerald Fire` queda fuera por otra razón: sí es una empresa, pero no tiene
- * formato de acta aprobado ni logo. Cuando lo tenga, se quita de aquí y se le
- * da prefijo; hasta entonces, numerarle un acta tampoco compila.
+ * `Emerald Fire` estuvo fuera hasta D56, por no tener formato aprobado. Usa el
+ * de BBL, sin logo por ahora.
  */
-export type EmpresaQueEmite = Exclude<EmpresaActa, 'Sin clasificar' | 'Emerald Fire'>;
+export type EmpresaQueEmite = Exclude<EmpresaActa, 'Sin clasificar'>;
 
 /**
  * El prefijo de la serie de consecutivos, **una por empresa** (D40).
@@ -165,11 +166,30 @@ export type EmpresaQueEmite = Exclude<EmpresaActa, 'Sin clasificar' | 'Emerald F
 export const PREFIJO_CONSECUTIVO: Record<EmpresaQueEmite, string> = {
   RIWI: 'RIWI',
   'BBL Labs': 'BBL',
+  'Emerald Fire': 'EF',
 };
 
 /** ¿Esta empresa puede emitir? Estrecha el tipo, así que vale de guarda. */
 export function puedeEmitir(empresa: EmpresaActa): empresa is EmpresaQueEmite {
   return empresa in PREFIJO_CONSECUTIVO;
+}
+
+/**
+ * ¿Esta fila del acta es un préstamo? (D57)
+ *
+ * Lo es cuando el equipo es de una empresa conocida y el acta de OTRA. Se
+ * deriva de la instantánea —empresa de la fila frente a la del acta— y no de
+ * una columna aparte, así que regenerar un acta da los mismos bytes.
+ *
+ * `Sin clasificar` no presta ni recibe: es la falta del dato, no una empresa.
+ */
+export function esPrestamoEnActa(propietario: string | null, empresaActa: string): boolean {
+  return (
+    !!propietario &&
+    propietario in PREFIJO_CONSECUTIVO &&
+    empresaActa in PREFIJO_CONSECUTIVO &&
+    propietario !== empresaActa
+  );
 }
 
 /** Los cuatro items de la lista de chequeo (sección 5). Solo en entregas. */

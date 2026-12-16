@@ -24,6 +24,7 @@ import {
   sha256,
   type ActaParaPdf,
 } from '../db/acta-pdf.js';
+import { esPrestamoEnActa } from '../db/acta-formato.js';
 import {
   actaEnLaBase,
   ambito,
@@ -42,8 +43,13 @@ import {
   pdfEnLaBase,
   dosPrimerosDeSerieVirgen,
   ponerChequeoEnLaBase,
+  ponerSede,
+  prestamoDe,
   primeraSede,
   primerNumeroDeSerieVirgen,
+  sedeDe,
+  sedePorNombre,
+  segundaSede,
   type Servidor,
   type UsuarioDePrueba,
 } from './ayuda.js';
@@ -259,7 +265,9 @@ describe('actas: emitir sobre lo que ya ocurrió', () => {
     });
     assert.equal(r.estado, 409);
     const msg = (r.cuerpo as { error: string }).error;
-    assert.match(msg, /no hay ninguna asignación/i, msg);
+    // «entrega» y no «asignación» desde D57: una entrega de otra empresa es un
+    // Préstamo, y el mensaje cubre los dos.
+    assert.match(msg, /no hay ninguna entrega/i, msg);
     assert.match(msg, /primero la operación/i, 'el mensaje dice el orden correcto');
   });
 
@@ -479,7 +487,7 @@ describe('actas: el modo ejecutar crea el movimiento y lo firma a la vez', () =>
     const r = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: ana, equipos: [id] });
 
     assert.equal(r.estado, 409);
-    assert.match((r.cuerpo as { error: string }).error, /no hay ninguna asignación/i);
+    assert.match((r.cuerpo as { error: string }).error, /no hay ninguna entrega/i);
     assert.equal(await estadoDe(id), 'Disponible', 'no movió nada');
   });
 
@@ -793,7 +801,9 @@ describe('actas: el PDF es reproducible byte a byte', () => {
     // sigue en borrador. Comparar contra una constante única daría verde con
     // cualquiera de las dos.
     assert.equal(guardado.plantilla, PLANTILLA_VERSION.Entrega);
-    assert.equal(guardado.plantilla, '1', 'la entrega ya no es borrador');
+    // D57 subió la entrega a la '2' (la marca de préstamo cambia los bytes).
+    assert.equal(guardado.plantilla, '2', 'D57: la entrega va en la plantilla 2');
+    assert.doesNotMatch(guardado.plantilla, /borrador/, 'la entrega ya no es borrador');
   });
 
   it('se descarga como PDF, y lo descargado cuadra con el hash guardado', async () => {
@@ -1022,6 +1032,8 @@ describe('actas: el consecutivo no se repite aunque lleguen a la vez', () => {
     // Y por el otro lado: el segundo número de una serie virgen es el 0001, no
     // otro 0000. Sin esto, un consecutivo que devolviera siempre cero pasaría.
     assert.deepEqual(await dosPrimerosDeSerieVirgen('BBL Labs'), ['BBL-0000', 'BBL-0001']);
+    // D56: la tercera serie, con su prefijo `EF`, arranca igual.
+    assert.deepEqual(await dosPrimerosDeSerieVirgen('Emerald Fire'), ['EF-0000', 'EF-0001']);
   });
 
   it('un acta que falla no se lleva su número: el siguiente no salta', async () => {
@@ -1381,17 +1393,19 @@ describe('actas: una persona sin empresa no puede recibir un acta', () => {
   });
 
   /**
-   * Emerald Fire (0021) SÍ es empresa, pero no tiene formato de acta aprobado.
-   * También 409, y con un mensaje distinto: decirle «no tiene empresa
-   * asignada» a alguien que la tiene mandaría a quien emite a cambiársela, que
-   * es falsear de quién es el equipo para sacar el papel.
+   * D56: Emerald Fire emite, con el formato de BBL, prefijo `EF` y sin logo.
+   *
+   * Hasta D56 esto era un 409 «sin formato». El caso se escribe desde la
+   * decisión: una serie PROPIA —no gasta número de RIWI ni de BBL—, el acta
+   * sale con PDF aunque no haya logo, y su número sigue la serie `EF-`.
    */
-  it('emitir para alguien de Emerald Fire es 409 por falta de formato, sin gastar número', async () => {
+  it('alguien de Emerald Fire recibe su acta, con número de la serie EF y sin tocar las otras (D56)', async () => {
     const deEmerald = await crearEmpleado(`${suite.prefijo}emerald`, 'Emerald Fire');
     try {
       const id = await equipoAsignadoA(deEmerald, 'EF1');
       const antesRiwi = await consecutivoActual('RIWI');
       const antesBbl = await consecutivoActual('BBL Labs');
+      const antesEf = await consecutivoActual('Emerald Fire');
 
       const r = await c.post('/api/actas', {
         tipo: 'Entrega',
@@ -1399,16 +1413,22 @@ describe('actas: una persona sin empresa no puede recibir un acta', () => {
         equipos: [id],
       });
 
-      assert.equal(r.estado, 409, JSON.stringify(r.cuerpo));
-      const cuerpo = r.cuerpo as { error: string; empleado_id?: string; falta?: string };
-      assert.equal(cuerpo.falta, 'formato');
-      assert.equal(cuerpo.empleado_id, deEmerald);
-      assert.match(cuerpo.error, /Emerald Fire/);
-      assert.doesNotMatch(cuerpo.error, /no tiene empresa/i, 'la tiene: el mensaje mentiría');
+      assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+      const acta = (r.cuerpo as { acta: ActaLeida }).acta;
+      assert.equal(acta.empresa, 'Emerald Fire');
+      // El número que toca, no solo uno con la forma correcta: la serie EF
+      // avanza en uno desde donde estaba (o arranca en 0000).
+      const esperado = antesEf === null ? 0 : antesEf + 1;
+      assert.equal(acta.consecutivo, `EF-${String(esperado).padStart(4, '0')}`);
+      assert.equal(await consecutivoActual('Emerald Fire'), esperado);
+
+      // Sin logo no bloquea: el PDF existe y su hash es el de sus bytes.
+      const guardado = await pdfEnLaBase(acta.id);
+      assert.ok(guardado, 'Emerald Fire sin logo tiene que tener PDF igualmente');
+      assert.equal(sha256(guardado.pdf), guardado.hash);
 
       assert.equal(await consecutivoActual('RIWI'), antesRiwi, 'gastó número de RIWI');
       assert.equal(await consecutivoActual('BBL Labs'), antesBbl, 'gastó número de BBL');
-      assert.equal(await consecutivoActual('Emerald Fire'), null, 'abrió una serie que no existe');
     } finally {
       // El equipo va primero: un empleado con un equipo asignado no se borra.
       await borrarEquipos(creados.splice(0));
@@ -1477,5 +1497,232 @@ describe('actas: una persona sin empresa no puede recibir un acta', () => {
     const acta = (r.cuerpo as { acta: ActaLeida }).acta;
     assert.match(acta.consecutivo, /^BBL-[0-9]{4}$/);
     assert.equal(acta.empresa, 'BBL Labs');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D57: entregar a alguien de otra empresa es un préstamo
+// ---------------------------------------------------------------------------
+//
+// Los casos salen de `docs/decisiones-07.md` D57, no del código: cada regla por
+// sus dos lados —lo que se vuelve préstamo y lo que sigue siendo asignación—.
+
+describe('actas y préstamos: entregar a otra empresa es prestar (D57)', () => {
+  const suite = ambito('d57');
+  let admin: UsuarioDePrueba;
+  let sedeA: string;
+  let sedeB: string;
+  let deRiwi: string;
+  let deBblEnB: string;
+  let sinClasificar: string;
+  const creados: string[] = [];
+  let c: Cliente;
+
+  before(async () => {
+    admin = await suite.crearUsuario({ sufijo: 'admin', rol: 'admin' });
+    sedeA = await primeraSede();
+    sedeB = await segundaSede();
+    deRiwi = await crearEmpleado(`${suite.prefijo}riwi`, 'RIWI');
+    await ponerSede(deRiwi, sedeA);
+    deBblEnB = await crearEmpleado(`${suite.prefijo}bbl`, 'BBL Labs');
+    await ponerSede(deBblEnB, sedeB);
+    sinClasificar = await crearEmpleado(`${suite.prefijo}sinclas`);
+    c = nuevo();
+    await c.entrar(admin.email, admin.password);
+  });
+
+  after(async () => {
+    await borrarEquipos(creados);
+    await borrarEmpleados([deRiwi, deBblEnB, sinClasificar]);
+    await suite.limpiar();
+  });
+
+  async function equipo(sufijo: string, empresa: string, sede = sedeA) {
+    const r = await c.post('/api/equipos', {
+      categoria: 'Portátil',
+      etiqueta: `${suite.prefijo}${sufijo}`,
+      serial: `SN-${suite.prefijo}${sufijo}`,
+      estado: 'Disponible',
+      sede_id: sede,
+      empresa,
+    });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+    const id = (r.cuerpo as { equipo: { id: string } }).equipo.id;
+    creados.push(id);
+    return id;
+  }
+
+  const ultimo = async (id: string) => (await movimientosDe(id)).filter((m) => m.tipo !== 'Traslado').at(-1);
+
+  it('asignar un equipo de otra empresa lo presta; uno de la suya se asigna', async () => {
+    const ajeno = await equipo('AJENO', 'BBL Labs');
+    const r = await c.post(`/api/equipos/${ajeno}/asignar`, { empleado_id: deRiwi });
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+    assert.deepEqual(await prestamoDe(ajeno), {
+      estado: 'Prestado',
+      prestado_a: 'RIWI',
+      empleado_id: deRiwi,
+      sede_id: sedeA,
+    });
+    const mov = await ultimo(ajeno);
+    assert.equal(mov?.tipo, 'Préstamo');
+    assert.equal(mov?.empleado_destino_id, deRiwi, 'el historial dice a quién se entregó');
+
+    // El otro lado: de su propia empresa sigue siendo una asignación.
+    const propio = await equipo('PROPIO', 'RIWI');
+    assert.equal((await c.post(`/api/equipos/${propio}/asignar`, { empleado_id: deRiwi })).estado, 200);
+    const p = await prestamoDe(propio);
+    assert.equal(p?.estado, 'Asignado');
+    assert.equal(p?.prestado_a, null);
+    assert.equal((await ultimo(propio))?.tipo, 'Asignación');
+  });
+
+  it('a alguien sin clasificar, o un equipo sin empresa, se asigna como siempre', async () => {
+    const deBbl = await equipo('ASINCLAS', 'BBL Labs');
+    assert.equal((await c.post(`/api/equipos/${deBbl}/asignar`, { empleado_id: sinClasificar })).estado, 200);
+    assert.equal((await prestamoDe(deBbl))?.estado, 'Asignado');
+
+    const sinEmpresa = await equipo('SINEMP', 'Sin clasificar');
+    assert.equal((await c.post(`/api/equipos/${sinEmpresa}/asignar`, { empleado_id: deRiwi })).estado, 200);
+    assert.equal((await prestamoDe(sinEmpresa))?.estado, 'Asignado');
+  });
+
+  it('un reservado de otra empresa no se presta: 409 que lo dice, y nada escrito', async () => {
+    const id = await equipo('RESERVADO', 'BBL Labs');
+    assert.equal((await c.post(`/api/equipos/${id}/reservar`, {})).estado, 200);
+    const antes = (await movimientosDe(id)).length;
+
+    const r = await c.post(`/api/equipos/${id}/asignar`, { empleado_id: deRiwi });
+    assert.equal(r.estado, 409, JSON.stringify(r.cuerpo));
+    assert.match((r.cuerpo as { error: string }).error, /préstamo/i);
+    assert.match((r.cuerpo as { error: string }).error, /libera la reserva/i);
+    assert.equal((await prestamoDe(id))?.estado, 'Reservado');
+    assert.equal((await movimientosDe(id)).length, antes, 'escribió un movimiento');
+  });
+
+  it('devolver un equipo prestado lo recupera para su dueña', async () => {
+    const id = await equipo('DEVUELVE', 'BBL Labs');
+    assert.equal((await c.post(`/api/equipos/${id}/asignar`, { empleado_id: deRiwi })).estado, 200);
+    assert.equal((await prestamoDe(id))?.estado, 'Prestado');
+
+    const r = await c.post(`/api/equipos/${id}/devolver`, {});
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+    assert.deepEqual(await prestamoDe(id), {
+      estado: 'Disponible',
+      prestado_a: null,
+      empleado_id: null,
+      sede_id: sedeA,
+    });
+    const mov = await ultimo(id);
+    assert.equal(mov?.tipo, 'Retorno de préstamo');
+    assert.equal(mov?.empleado_origen_id, deRiwi, 'el historial dice quién lo devolvió');
+  });
+
+  it('la sede de un prestado es la de quien lo tiene; uno libre se queda donde estaba', async () => {
+    // RIWI en A, entregado a alguien de BBL que está en B: se va a B, con su
+    // Traslado ya confirmado (§F2).
+    const id = await equipo('SIGUE', 'RIWI', sedeA);
+    assert.equal((await c.post(`/api/equipos/${id}/asignar`, { empleado_id: deBblEnB })).estado, 200);
+    assert.equal(await sedeDe(id), sedeB);
+    const traslado = (await movimientosDe(id)).find((m) => m.tipo === 'Traslado');
+    assert.ok(traslado, 'sin Traslado, la sede habría cambiado sin historial');
+    assert.equal(traslado.sede_destino_id, sedeB);
+    assert.ok(traslado.fecha_confirmacion, 'se le entregó en la mano: nace confirmado');
+
+    // Libre en BBL (sin tenedor): no hay persona que diga dónde está.
+    const libre = await equipo('LIBRE', 'RIWI', sedeA);
+    assert.equal((await c.post(`/api/equipos/${libre}/prestar`, { prestado_a: 'BBL Labs' })).estado, 200);
+    assert.equal(await sedeDe(libre), sedeA, 'un préstamo libre no se mueve');
+
+    // Y al decir quién lo tiene, sigue a esa persona.
+    const t = await c.post(`/api/equipos/${libre}/tenedor`, { empleado_id: deBblEnB });
+    assert.equal(t.estado, 200, JSON.stringify(t.cuerpo));
+    assert.equal(await sedeDe(libre), sedeB);
+  });
+
+  it('recuperar un préstamo que está en Remoto pide a qué sede regresa', async () => {
+    const remoto = await sedePorNombre('Remoto');
+    const enCasa = await crearEmpleado(`${suite.prefijo}remoto`, 'RIWI');
+    try {
+      await ponerSede(enCasa, remoto);
+      const id = await equipo('REMOTO', 'BBL Labs', sedeA);
+      assert.equal((await c.post(`/api/equipos/${id}/asignar`, { empleado_id: enCasa })).estado, 200);
+      assert.equal(await sedeDe(id), remoto, 'prestado a un remoto: en su casa');
+
+      // Sin sede: 400 y nada escrito.
+      const sin = await c.post(`/api/equipos/${id}/recuperar_prestamo`, {});
+      assert.equal(sin.estado, 400, JSON.stringify(sin.cuerpo));
+      assert.equal((await prestamoDe(id))?.estado, 'Prestado');
+
+      // Con sede: disponible y viajando hacia ella.
+      const con = await c.post(`/api/equipos/${id}/recuperar_prestamo`, { sede_destino_id: sedeA });
+      assert.equal(con.estado, 200, JSON.stringify(con.cuerpo));
+      assert.equal((await prestamoDe(id))?.estado, 'Disponible');
+      const abierto = (await movimientosDe(id)).find(
+        (m) => m.tipo === 'Traslado' && !m.fecha_confirmacion,
+      );
+      assert.equal(abierto?.sede_destino_id, sedeA);
+    } finally {
+      await borrarEquipos(creados.splice(0));
+      await borrarEmpleados([enCasa]);
+    }
+  });
+
+  it('un acta de entrega mezcla equipos de dos empresas, y la de devolución los recupera', async () => {
+    const propio = await equipo('ACTAPROPIO', 'RIWI');
+    const ajeno = await equipo('ACTAAJENO', 'BBL Labs');
+
+    const r = await c.post('/api/actas', {
+      tipo: 'Entrega',
+      modo: 'ejecutar',
+      empleado_id: deRiwi,
+      equipos: [propio, ajeno],
+    });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+    const acta = (r.cuerpo as { acta: ActaLeida }).acta;
+    assert.match(acta.consecutivo, /^RIWI-\d{4}$/);
+    assert.equal((await prestamoDe(propio))?.estado, 'Asignado');
+    assert.equal((await prestamoDe(ajeno))?.estado, 'Prestado');
+    assert.equal((await prestamoDe(ajeno))?.prestado_a, 'RIWI');
+
+    const d = await c.post('/api/actas', {
+      tipo: 'Devolución',
+      modo: 'ejecutar',
+      empleado_id: deRiwi,
+      equipos: [propio, ajeno],
+    });
+    assert.equal(d.estado, 201, JSON.stringify(d.cuerpo));
+    assert.equal((await prestamoDe(propio))?.estado, 'Disponible');
+    assert.equal((await prestamoDe(ajeno))?.estado, 'Disponible');
+    assert.equal((await ultimo(propio))?.tipo, 'Devolución');
+    assert.equal((await ultimo(ajeno))?.tipo, 'Retorno de préstamo');
+  });
+
+  it('un préstamo ya hecho se puede firmar después, y sale entre los firmables', async () => {
+    const id = await equipo('FIRMAR', 'BBL Labs');
+    assert.equal((await c.post(`/api/equipos/${id}/asignar`, { empleado_id: deRiwi })).estado, 200);
+
+    const f = await c.get(`/api/actas/firmables?empleado=${deRiwi}&tipo=Entrega`);
+    assert.equal(f.estado, 200);
+    assert.ok(
+      (f.cuerpo as { equipos: { id: string }[] }).equipos.some((e) => e.id === id),
+      'el préstamo tiene que ofrecerse para firmar',
+    );
+
+    const r = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: deRiwi, equipos: [id] });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+
+    // Y el otro lado: lo que no ocurrió sigue sin poder firmarse.
+    const nunca = await equipo('NUNCA', 'BBL Labs');
+    const n = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: deRiwi, equipos: [nunca] });
+    assert.equal(n.estado, 409);
+  });
+
+  it('la etiqueta de préstamo del acta: otra empresa conocida sí; la misma o sin clasificar, no', () => {
+    assert.equal(esPrestamoEnActa('BBL Labs', 'RIWI'), true);
+    assert.equal(esPrestamoEnActa('RIWI', 'Emerald Fire'), true);
+    assert.equal(esPrestamoEnActa('RIWI', 'RIWI'), false);
+    assert.equal(esPrestamoEnActa('Sin clasificar', 'RIWI'), false);
+    assert.equal(esPrestamoEnActa(null, 'RIWI'), false);
   });
 });

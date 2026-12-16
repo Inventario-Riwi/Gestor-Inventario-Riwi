@@ -1,7 +1,7 @@
 # Traspaso: dónde quedó RiwiStock y cómo seguir
 
 Para retomar el trabajo en otra máquina o en otra sesión sin depender de la
-memoria de nadie. Escrito el 20 de noviembre de 2026; actualizado el 15 de
+memoria de nadie. Escrito el 20 de noviembre de 2026; actualizado el 16 de
 diciembre de 2026 (§ 4b y pendientes).
 
 Las fuentes de verdad siguen siendo las de `CLAUDE.md` (plan, `decisiones-0x.md`,
@@ -145,6 +145,9 @@ la VM los tiene** (`git log -1` en `~/riwistock`); si no, `git pull` y
 | Buscador en los selectores grandes (colaboradores en actas, acciones, alta, onboarding, bandeja; equipos en Licencias) | `6860e93` | `SelectorBuscable.tsx`, `src/lib/buscar.ts` |
 | Licencias: el selector de equipos carga todos, página a página | `6860e93` | `LicensesView.tsx` |
 | Préstamos: al prestar se elige quién lo tiene en la empresa que lo recibe, o queda «Libre en X»; botón «Cambiar quién lo tiene»; el historial guarda a quién se entregó | `9b7bba1` | `validarTenedor` en `db/repositorios/equipos.ts`, `mutar` en `movimientos.ts`, `AccionesEquipo.tsx` |
+| Emerald Fire emite actas (`EF-0000`), formato de BBL, sin logo hasta que lo haya | 16-dic | D56, `db/acta-formato.ts` |
+| Entregar un equipo a alguien de otra empresa lo presta (también desde el acta); devolverlo lo recupera; «(préstamo)» en la columna Propietario; plantilla de acta `2` | 16-dic | D57, `mutar` en `movimientos.ts` |
+| La sede de un equipo prestado es la de quien lo tiene (traslado confirmado) | 16-dic | D57, `db/repositorios/traslados-internos.ts` |
 
 La regla del préstamo: quien lo tiene es una persona **activa** de la empresa
 que lo recibe, o alguien en «Sin clasificar» (D28). Alguien de otra empresa da
@@ -205,13 +208,13 @@ que lo recibe, o alguien en «Sin clasificar» (D28). Alguien de otra empresa da
 - [ ] Un `PATCH /api/equipos/:id` sin ningún campo válido responde 500 («No
       values to set») en vez de un 400 claro. Existe desde antes; lo enseña un
       test de campos cifrados.
-- [ ] **Prestar no quita la sede, y el verificador lo marca.** `prestar`
-      deja el `sede_id` del equipo, y `verificar-datos.sql` tiene la
-      comprobación «prestados con sede propia y sin marcar». Todo préstamo hecho
-      desde la app la pone en rojo (comprobado en local con dos préstamos).
-      Existe desde la etapa 5e; no lo causó el cambio de diciembre. **Hay que
-      decidir** si el préstamo vacía la sede o si la regla se ajusta, y escribir
-      la decisión antes de tocar código.
+- [x] ~~Prestar no quita la sede, y el verificador lo marca.~~ Resuelto el
+      16-dic (D57): la sede de un prestado es la de quien lo tiene.
+- [ ] **El logo de Emerald Fire** cuando lo tengan: `assets/logos/`, su ratio
+      en `LOGO_RATIO` y subir `PLANTILLA_VERSION` (D56).
+- [ ] §F2 de `verificar-datos.sql` no cuenta `Envío a mantenimiento` ni
+      `Retorno de mantenimiento`: un equipo devuelto y luego enviado al taller
+      puede salir en rojo sin estar mal. Visto el 16-dic, sin corregir.
 - [ ] Lo abierto en `docs/pendientes.md` sigue vigente.
 
 ### Limpieza de la máquina de desarrollo

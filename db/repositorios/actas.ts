@@ -20,7 +20,7 @@
  *     guarda solo la FK y se lee después.
  */
 
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { generarPdfActa, PLANTILLA_VERSION, sha256 } from '../acta-pdf.js';
 import {
@@ -68,10 +68,28 @@ export type TipoActa = 'Entrega' | 'Devolución';
  */
 export type ModoActa = 'firmar' | 'ejecutar';
 
-/** Qué movimiento documenta cada tipo de acta. */
-const MOVIMIENTO_DE: Record<TipoActa, 'Asignación' | 'Devolución'> = {
-  Entrega: 'Asignación',
-  Devolución: 'Devolución',
+/**
+ * Qué movimientos documenta cada tipo de acta.
+ *
+ * Dos por tipo desde D57: entregar un equipo de otra empresa es un `Préstamo`,
+ * y devolverlo un `Retorno de préstamo`. El acta es la misma —alguien recibe o
+ * entrega un equipo y firma—; lo que cambia es de quién es el equipo, y eso lo
+ * dice la columna «Propietario».
+ */
+const MOVIMIENTOS_DE = {
+  Entrega: ['Asignación', 'Préstamo'],
+  Devolución: ['Devolución', 'Retorno de préstamo'],
+} as const satisfies Record<TipoActa, readonly string[]>;
+
+/**
+ * En qué extremo del movimiento está la persona del acta: quien RECIBE en una
+ * entrega, quien ENTREGA en una devolución. Vale igual para los préstamos:
+ * `mutar` escribe al tenedor en `empleado_destino_id` al prestar y en
+ * `empleado_origen_id` al recuperar.
+ */
+const EXTREMO_DE: Record<TipoActa, 'empleado_destino_id' | 'empleado_origen_id'> = {
+  Entrega: 'empleado_destino_id',
+  Devolución: 'empleado_origen_id',
 };
 
 /** Y qué operación lo crea, en modo `ejecutar`. */
@@ -99,14 +117,15 @@ export class EmpresaSinAsignar extends Error {
     super(
       `${nombre} no tiene empresa asignada, y el acta necesita saber de quién es: ` +
         `el logo del encabezado y el número de documento salen de ahí. ` +
-        `Asígnale RIWI o BBL Labs en su ficha y vuelve a emitirla.`,
+        `Asígnale RIWI, BBL Labs o Emerald Fire en su ficha y vuelve a emitirla.`,
     );
   }
 }
 
 /**
  * La persona SÍ tiene empresa, pero esa empresa no tiene formato de acta
- * aprobado (hoy, Emerald Fire). No se arregla cambiándole la empresa: sería
+ * aprobado. Hoy no le pasa a ninguna: Emerald Fire emite desde D56. Se queda
+ * para la próxima empresa que entre al enum sin prefijo. No se arregla cambiándole la empresa: sería
  * mentir sobre de quién es el equipo para poder sacar un papel. Se arregla
  * cuando haya formato, y por eso el mensaje no ofrece ninguna acción.
  */
@@ -269,7 +288,7 @@ interface Persona {
 /** Modo `firmar`: el movimiento ya existe y hay que encontrarlo. */
 async function buscarMovimiento(
   tx: Ejecutor,
-  tipoMov: 'Asignación' | 'Devolución',
+  tipo: TipoActa,
   equipoId: string,
   nombreEq: string,
   persona: Persona,
@@ -277,14 +296,14 @@ async function buscarMovimiento(
   // El más reciente de su tipo CON ESA PERSONA. El filtro por persona no es
   // adorno — un equipo que pasó de A a B tiene dos `Asignación`, y el acta de B
   // no puede colgar de la de A.
-  const extremo = tipoMov === 'Asignación' ? 'empleado_destino_id' : 'empleado_origen_id';
+  const extremo = EXTREMO_DE[tipo];
   const [mov] = await tx
     .select({ id: movimientos.id })
     .from(movimientos)
     .where(
       and(
         eq(movimientos.equipo_id, equipoId),
-        eq(movimientos.tipo, tipoMov),
+        inArray(movimientos.tipo, [...MOVIMIENTOS_DE[tipo]]),
         eq(movimientos[extremo], persona.id),
       ),
     )
@@ -293,7 +312,7 @@ async function buscarMovimiento(
 
   if (!mov) {
     throw new SinMovimientoQueDocumentar(
-      `No hay ninguna ${tipoMov.toLowerCase()} de ${nombreEq} a nombre de ` +
+      `No hay ninguna ${tipo === 'Entrega' ? 'entrega' : 'devolución'} de ${nombreEq} a nombre de ` +
         `${persona.nombre}. Un acta documenta algo que ya ocurrió: primero la ` +
         `operación, después el papel. Si la entrega es ahora, emitir el acta en ` +
         `modo «entregar ahora».`,
@@ -377,7 +396,6 @@ export async function emitir(
   contexto: { usuarioId: string; ip: string | null },
   bd: BD = db,
 ) {
-  const tipoMov = MOVIMIENTO_DE[datos.tipo];
   const modo: ModoActa = datos.modo ?? 'firmar';
 
   return bd.transaction(async (tx) => {
@@ -481,7 +499,7 @@ export async function emitir(
               datos.observaciones ?? null,
               datos.sede_regreso_id ?? null,
             )
-          : await buscarMovimiento(tx, tipoMov, equipoId, nombreEq, persona);
+          : await buscarMovimiento(tx, datos.tipo, equipoId, nombreEq, persona);
 
       lineas.push({
         acta_id: '', // se rellena al insertar, cuando exista el id del acta
@@ -757,8 +775,8 @@ export async function recalcularHash(id: string, bd: BD = db) {
  * se emitiría contra el nuevo, que sí la tiene.
  */
 export async function firmables(empleadoId: string, tipo: TipoActa, bd: BD = db) {
-  const tipoMov = MOVIMIENTO_DE[tipo];
-  const extremo = tipoMov === 'Asignación' ? 'empleado_destino_id' : 'empleado_origen_id';
+  const tipos = MOVIMIENTOS_DE[tipo];
+  const extremo = EXTREMO_DE[tipo];
 
   // SQL crudo con las tablas calificadas a mano: hay subconsulta correlacionada
   // y `DISTINCT ON`, que drizzle no expresa. La regla de siempre.
@@ -782,7 +800,10 @@ export async function firmables(empleadoId: string, tipo: TipoActa, bd: BD = db)
              movimientos.id AS movimiento_id, movimientos.fecha
         FROM movimientos
         JOIN equipos ON equipos.id = movimientos.equipo_id
-       WHERE movimientos.tipo = ${tipoMov}
+       WHERE movimientos.tipo IN (${sql.join(
+         tipos.map((t) => sql`${t}`),
+         sql`, `,
+       )})
          AND movimientos.${sql.raw(extremo)} = ${empleadoId}
        ORDER BY movimientos.equipo_id, movimientos.fecha DESC, movimientos.created_at DESC
     ) ultimo

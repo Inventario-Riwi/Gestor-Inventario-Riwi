@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import * as repoAuditoria from '../../db/repositorios/auditoria.js';
 import * as repoEquipos from '../../db/repositorios/equipos.js';
+import { EquipoEnTraslado } from '../../db/repositorios/traslados-internos.js';
 import {
   categoriaEquipo,
   condicionEquipo,
@@ -605,6 +606,8 @@ export function registrarRutasEquipos(app: Express): void {
         res.json({ equipo: (await repoEquipos.porId(id)) ?? equipo });
       } catch (e) {
         if (e instanceof repoEquipos.TenedorNoValido) throw new ErrorHttp(400, e.message);
+        // D57: el equipo sigue a quien lo tiene, y no puede si está viajando.
+        if (e instanceof EquipoEnTraslado) throw new ErrorHttp(409, e.message);
         if (e instanceof repoEquipos.NoEstaPrestado) {
           throw new ErrorHttp(
             409,

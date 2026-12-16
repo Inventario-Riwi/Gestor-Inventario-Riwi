@@ -22,12 +22,19 @@ import type {
   Sede,
   TipoActa,
 } from '../types';
-import { CHEQUEO_ITEMS, EMPRESAS, EMPRESAS_QUE_EMITEN, type EmpresaQueEmite } from '../types';
+import {
+  CHEQUEO_ITEMS,
+  EMPRESAS,
+  EMPRESAS_QUE_EMITEN,
+  esPrestamoEnActa,
+  type EmpresaQueEmite,
+} from '../types';
 import { api, ErrorApi } from '../lib/api';
 import { Cargando, ErrorDeCarga, Vacio } from './EstadoCarga';
 import { FormularioEmpleado } from './EmployeesView';
 import { opcionesDeEmpleados, SelectorBuscable } from './SelectorBuscable';
 import { coincide } from '../lib/buscar';
+import { etiquetaEmpresa } from '../lib/empresas';
 import { claseDe, ETIQUETA_CLASE, type Clase } from '../../db/clases-equipo';
 
 /**
@@ -480,8 +487,9 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
   const faltaEmpresa = empleado !== null && empleado.empresa === 'Sin clasificar';
 
   /**
-   * La persona tiene empresa, pero esa empresa no emite actas (Emerald Fire):
-   * no hay formato aprobado para ella. También bloquea, y no ofrece cambiarle
+   * La persona tiene empresa, pero esa empresa no emite actas: no hay formato
+   * aprobado para ella. Hoy no le pasa a ninguna (Emerald Fire emite desde
+   * D56); queda para la próxima empresa que entre sin prefijo. También bloquea, y no ofrece cambiarle
    * la empresa: eso sería falsear de quién es para poder sacar el papel.
    */
   const sinFormato =
@@ -808,7 +816,11 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
                               <strong className="block truncate">{e.nombre}</strong>
                               <span className="block truncate text-ink-muted">
                                 {e.categoria} · {e.etiqueta ?? 'sin etiqueta'} ·{' '}
-                                {e.serial ?? 'sin serial'}
+                                {e.serial ?? 'sin serial'} · {etiquetaEmpresa(e.empresa)}
+                                {/* D57: de otra empresa que la persona → préstamo. */}
+                                {empleado && esPrestamoEnActa(e.empresa, empleado.empresa) && (
+                                  <strong className="ml-1 text-amber-700">· préstamo</strong>
+                                )}
                               </span>
                             </span>
                           </label>
@@ -925,6 +937,15 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
                   </div>
                   <div>
                     Sede del equipo: <strong>{nombreSede(sel.sede_id)}</strong>
+                  </div>
+                  {/* D57: lo mismo que dirá la columna «Propietario» del PDF. */}
+                  <div>
+                    Propietario: <strong>{etiquetaEmpresa(sel.empresa)}</strong>
+                    {empleado && esPrestamoEnActa(sel.empresa, empleado.empresa) && (
+                      <span className="ml-1.5 inline-block rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                        Préstamo
+                      </span>
+                    )}
                   </div>
                   <div>
                     Estado: <strong>{ficha?.estado ?? '—'}</strong>

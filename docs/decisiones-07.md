@@ -491,3 +491,77 @@ desde la primera página.
   las salas aparte (D53) y la actividad reciente. Todo del staff; el resumen
   (`GET /api/equipos/resumen`) trae los desgloses nuevos y un test comprueba
   que cada uno reparte el mismo total.
+
+## D56. Emerald Fire emite actas
+
+Pedido del usuario (16-dic-2026): «al generar las actas, que traiga todo lo de
+Emerald Fire». Hasta aquí no podía: la 0021 la dejó fuera de `puedeEmitir`
+porque no tenía formato aprobado ni logo.
+
+- **Mismo formato que BBL.** Lo confirma el usuario: las mismas cláusulas, la
+  misma sección 1 y el mismo texto legal.
+- **Prefijo `EF`.** Sus actas son `EF-0000`, `EF-0001`…, una serie propia como
+  `RIWI-` y `BBL-` (D40).
+- **Sin logo por ahora, y no bloquea.** «Emerald todavía no tiene rótulos; se
+  integra más adelante: déjale el espacio pero que no sea obligatorio». El
+  encabezado reserva el alto del logo y lo deja en blanco, como ya hacía con
+  `Sin clasificar` (D39). Cuando llegue el PNG: `assets/logos/`, su ratio en
+  `LOGO_RATIO` y **subir `PLANTILLA_VERSION`**, porque sus bytes entran en el
+  hash.
+- `Sin clasificar` sigue sin emitir (D42): no es una empresa.
+- `verificar-datos.sql` deja de exigir que Emerald Fire no tenga actas y pasa a
+  comprobar su serie como las otras dos.
+
+## D57. Entregar a alguien de otra empresa es un préstamo
+
+Pedido del usuario (16-dic-2026): «que pueda traer y combinar cosas de una
+sociedad a otra, y colocar una etiqueta préstamo si es de una sociedad y se le
+asigna a alguien de otra».
+
+El acta ya permitía mezclar empresas —la columna «Propietario» lo dice fila a
+fila—, pero entregar un equipo de BBL a alguien de RIWI lo dejaba `Asignado`,
+como si fuera de RIWI. El préstamo existía (D32) solo como botón aparte.
+
+- **Asignar un equipo de la empresa A a una persona de la empresa B lo presta.**
+  `mutar('asignar')` lo convierte en `prestar` con `prestado_a` = la empresa de
+  la persona y la persona como tenedor. Vale para todos los caminos que asignan:
+  el botón, el onboarding y el acta en modo «entregar ahora». Una sola regla en
+  `mutar`, no tres copias.
+  - Si la persona está en `Sin clasificar`, o el equipo no tiene empresa
+    conocida, no hay préstamo que registrar: se asigna como siempre.
+  - Un préstamo sale solo de `Disponible` (D32). Un equipo `Reservado` de otra
+    empresa se libera primero; el mensaje lo dice.
+- **Devolver un equipo prestado lo recupera.** `mutar('devolver')` sobre un
+  `Prestado` es `recuperar_prestamo`: vuelve a `Disponible` en su empresa
+  dueña. Así el acta de devolución y el offboarding funcionan con los dos.
+- **Etiqueta «Préstamo» en el acta.** En la sección 4, la columna
+  «Propietario» dice `BBL Labs (préstamo)` cuando el equipo es de otra empresa
+  que la del acta. Se deriva de la instantánea (empresa de la fila frente a la
+  del acta), así que no hace falta columna nueva y el hash sigue siendo
+  reproducible. Cambia los bytes del PDF: **`PLANTILLA_VERSION` sube a `2`**
+  (entrega) y `2-borrador` (devolución). La sección 1 —versión del formato de
+  BBL— no cambia: la redacción legal es la misma.
+- **Un acta de entrega documenta una `Asignación` o un `Préstamo`**, y una de
+  devolución una `Devolución` o un `Retorno de préstamo`. El grupo H de
+  `verificar-datos.sql` se ajusta.
+
+### La sede de un equipo prestado
+
+Pendiente del traspaso: `prestar` dejaba la sede del dueño y `verificar-datos`
+lo marcaba en rojo («prestados con sede propia y sin marcar»). Decisión del
+usuario: **la sede de un equipo prestado es la de quien lo tiene**.
+
+- `prestar` con tenedor, y «Cambiar quién lo tiene», llevan el equipo a la sede
+  de esa persona con un Traslado confirmado, igual que un remoto (la sede tiene
+  que ser el destino de su último traslado, §F2).
+- Cuando una persona cambia de sede, sus equipos prestados la siguen, como los
+  asignados.
+- Un préstamo «libre en X», sin tenedor, conserva la sede que tenía: no hay
+  persona que diga dónde está.
+- Recuperar un préstamo que estaba en Remoto pide a qué sede regresa, igual que
+  devolver (traslado abierto hasta que llegue).
+- La comprobación pasa a ser «prestados cuya sede no es la de quien los tiene»,
+  solo sobre los préstamos hechos por la aplicación: los importados traen la
+  sede que decía el archivo, el mismo criterio que la de remotos.
+- §F2 cuenta `Préstamo` (→ `Prestado`) y `Retorno de préstamo` (→ `Disponible`).
+  Sin ellos, prestar un equipo que ya tenía una devolución lo ponía en rojo.
