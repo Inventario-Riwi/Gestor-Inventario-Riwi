@@ -109,7 +109,12 @@ export function registrarRutasActas(app: Express): void {
         z.object({ empleado: uuid, tipo: z.enum(['Entrega', 'Devolución']) }),
         req.query,
       );
-      res.json({ equipos: await repoActas.firmables(f.empleado, f.tipo) });
+      // D59: en una entrega, también los que tiene y no se ofrecen, con el
+      // porqué. En una devolución no aplica: lo que devuelve ya no lo tiene.
+      res.json({
+        equipos: await repoActas.firmables(f.empleado, f.tipo),
+        no_ofrecidos: f.tipo === 'Entrega' ? await repoActas.noOfrecidos(f.empleado) : [],
+      });
     }),
   );
 

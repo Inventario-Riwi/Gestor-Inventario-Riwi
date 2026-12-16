@@ -351,6 +351,22 @@ export interface EquipoFirmable {
 }
 
 /**
+ * D59. Un equipo que la persona tiene y que el acta de entrega no ofrece, con
+ * el porqué (`GET /api/actas/firmables`, campo `no_ofrecidos`).
+ */
+export interface EquipoNoOfrecido {
+  id: string;
+  etiqueta: string | null;
+  serial: string | null;
+  marca: string | null;
+  modelo: string | null;
+  categoria: string;
+  /** Consecutivo del acta más reciente que ya documenta su entrega a esta persona. */
+  acta: string | null;
+  motivo: 'ya_en_acta' | 'sin_entrega';
+}
+
+/**
  * Una línea de acta: **lo que el equipo era al firmar**, no lo que es ahora.
  *
  * Estas columnas son el contenido del documento, copiado al emitirlo (D23). Si

@@ -684,6 +684,14 @@ export async function prestamoDe(equipoId: string): Promise<{
   return r.rows[0] ?? null;
 }
 
+/**
+ * Pone un equipo a nombre de alguien por SQL, sin movimiento: así quedaban los
+ * cambios de tenedor antes de D59, y así puede venir un dato viejo.
+ */
+export async function ponerTenedorSinMovimiento(equipoId: string, empleadoId: string): Promise<void> {
+  await db.update(equipos).set({ estado: 'Asignado', empleado_id: empleadoId } as never).where(eq(equipos.id, equipoId));
+}
+
 /** El estado actual de un equipo, leído de la base y no de la respuesta. */
 export async function estadoDe(equipoId: string): Promise<string | null> {
   const r = await db.execute<{ estado: string }>(

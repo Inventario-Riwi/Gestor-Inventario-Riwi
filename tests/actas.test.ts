@@ -44,6 +44,7 @@ import {
   dosPrimerosDeSerieVirgen,
   ponerChequeoEnLaBase,
   ponerSede,
+  ponerTenedorSinMovimiento,
   prestamoDe,
   primeraSede,
   primerNumeroDeSerieVirgen,
@@ -1817,5 +1818,128 @@ describe('actas: firmar la entrega de un equipo dado de alta a nombre de alguien
     assert.ok((await firmables(otra)).includes(id), 'quien lo tiene ahora sí');
     const nuevo_ = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: otra, equipos: [id] });
     assert.equal(nuevo_.estado, 201, JSON.stringify(nuevo_.cuerpo));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D59: lo que la persona tiene y el acta no ofrece, se dice, y cambiar el
+// tenedor de un préstamo deja la entrega en el historial
+// ---------------------------------------------------------------------------
+//
+// Desde `docs/decisiones-07.md` D59. En producción: «en las fichas de
+// colaboradores los tiene pero en el acta no».
+
+describe('actas: los equipos que no se ofrecen se dicen, con el porqué (D59)', () => {
+  const suite = ambito('d59');
+  let admin: UsuarioDePrueba;
+  let sede: string;
+  let bbl: string;
+  let otraBbl: string;
+  const creados: string[] = [];
+  let c: Cliente;
+
+  before(async () => {
+    admin = await suite.crearUsuario({ sufijo: 'admin', rol: 'admin' });
+    sede = await primeraSede();
+    bbl = await crearEmpleado(`${suite.prefijo}bbl`, 'BBL Labs');
+    otraBbl = await crearEmpleado(`${suite.prefijo}otrabbl`, 'BBL Labs');
+    c = nuevo();
+    await c.entrar(admin.email, admin.password);
+  });
+
+  after(async () => {
+    await borrarEquipos(creados);
+    await borrarEmpleados([bbl, otraBbl]);
+    await suite.limpiar();
+  });
+
+  async function equipo(sufijo: string, empresa: string) {
+    const r = await c.post('/api/equipos', {
+      categoria: 'Portátil',
+      etiqueta: `${suite.prefijo}${sufijo}`,
+      serial: `SN-${suite.prefijo}${sufijo}`,
+      estado: 'Disponible',
+      sede_id: sede,
+      empresa,
+    });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+    const id = (r.cuerpo as { equipo: { id: string } }).equipo.id;
+    creados.push(id);
+    return id;
+  }
+
+  type Firmables = {
+    equipos: { id: string }[];
+    no_ofrecidos: { id: string; motivo: string; acta: string | null }[];
+  };
+  const firmablesDe = async (persona: string, tipo = 'Entrega') => {
+    const r = await c.get(`/api/actas/firmables?empleado=${persona}&tipo=${tipo}`);
+    assert.equal(r.estado, 200, JSON.stringify(r.cuerpo));
+    return r.cuerpo as Firmables;
+  };
+
+  it('cambiar quién tiene un préstamo deja un Préstamo a esa persona, y se puede firmar', async () => {
+    const id = await equipo('TEN', 'RIWI');
+    // Prestado libre a BBL, y después se dice quién lo tiene.
+    assert.equal((await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'BBL Labs' })).estado, 200);
+    const antes = (await movimientosDe(id)).length;
+    assert.equal((await c.post(`/api/equipos/${id}/tenedor`, { empleado_id: bbl })).estado, 200);
+
+    const movs = await movimientosDe(id);
+    const prestamo = movs.filter((m) => m.tipo === 'Préstamo').at(-1);
+    assert.ok(movs.length > antes, 'el cambio de tenedor no escribió nada en el historial');
+    assert.equal(prestamo?.empleado_destino_id, bbl, 'el Préstamo no va a nombre de quien lo tiene');
+
+    const f = await firmablesDe(bbl);
+    assert.ok(f.equipos.some((e) => e.id === id), 'quien lo tiene ahora no lo puede firmar');
+    const r = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: bbl, equipos: [id] });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+  });
+
+  it('repetir el mismo tenedor o dejarlo libre no inventa entregas', async () => {
+    const id = await equipo('MISMO', 'RIWI');
+    assert.equal((await c.post(`/api/equipos/${id}/prestar`, { prestado_a: 'BBL Labs' })).estado, 200);
+    assert.equal((await c.post(`/api/equipos/${id}/tenedor`, { empleado_id: otraBbl })).estado, 200);
+    const prestamos = async () => (await movimientosDe(id)).filter((m) => m.tipo === 'Préstamo').length;
+    const conUno = await prestamos();
+
+    assert.equal((await c.post(`/api/equipos/${id}/tenedor`, { empleado_id: otraBbl })).estado, 200);
+    assert.equal(await prestamos(), conUno, 'el mismo tenedor otra vez escribió una entrega');
+    assert.equal((await c.post(`/api/equipos/${id}/tenedor`, { empleado_id: null })).estado, 200);
+    assert.equal(await prestamos(), conUno, 'dejarlo libre escribió una entrega a nadie');
+  });
+
+  it('ya firmado: sale en no_ofrecidos con su acta, y no en los firmables', async () => {
+    const id = await equipo('FIRM', 'BBL Labs');
+    assert.equal((await c.post(`/api/equipos/${id}/asignar`, { empleado_id: bbl })).estado, 200);
+
+    let f = await firmablesDe(bbl);
+    assert.ok(f.equipos.some((e) => e.id === id));
+    assert.ok(!f.no_ofrecidos.some((e) => e.id === id), 'uno que se ofrece no puede salir también como no ofrecido');
+
+    const r = await c.post('/api/actas', { tipo: 'Entrega', empleado_id: bbl, equipos: [id] });
+    assert.equal(r.estado, 201, JSON.stringify(r.cuerpo));
+    const consecutivo = (r.cuerpo as { acta: { consecutivo: string } }).acta.consecutivo;
+
+    f = await firmablesDe(bbl);
+    assert.ok(!f.equipos.some((e) => e.id === id));
+    const no = f.no_ofrecidos.find((e) => e.id === id);
+    assert.equal(no?.motivo, 'ya_en_acta');
+    assert.equal(no?.acta, consecutivo);
+  });
+
+  it('a su nombre sin ninguna entrega en el historial: sale como sin_entrega', async () => {
+    const id = await equipo('SINMOV', 'BBL Labs');
+    await ponerTenedorSinMovimiento(id, otraBbl);
+    const f = await firmablesDe(otraBbl);
+    assert.ok(!f.equipos.some((e) => e.id === id));
+    const no = f.no_ofrecidos.find((e) => e.id === id);
+    assert.equal(no?.motivo, 'sin_entrega');
+    assert.equal(no?.acta, null);
+  });
+
+  it('en una devolución no hay no_ofrecidos', async () => {
+    const f = await firmablesDe(bbl, 'Devolución');
+    assert.deepEqual(f.no_ofrecidos, []);
   });
 });

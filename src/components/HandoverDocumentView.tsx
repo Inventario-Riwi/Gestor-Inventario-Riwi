@@ -17,6 +17,7 @@ import type {
   EmpleadoConConteo,
   EquipoConMotivos,
   EquipoFirmable,
+  EquipoNoOfrecido,
   EquipoResumen,
   ModoActa,
   Sede,
@@ -131,6 +132,8 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
    * sin acta, y eso no está en la lista de equipos.
    */
   const [firmables, setFirmables] = useState<EquipoFirmable[]>([]);
+  /** D59: lo que la persona tiene y no se ofrece para firmar, con el porqué. */
+  const [noOfrecidos, setNoOfrecidos] = useState<EquipoNoOfrecido[]>([]);
   /** Los que tiene a su nombre ahora mismo. Para devolver. */
   const [suyos, setSuyos] = useState<EquipoResumen[]>([]);
 
@@ -285,8 +288,16 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
 
     if (modo === 'firmar') {
       api.actasFirmables(empleadoId, tipo).then(
-        (r) => vigente && setFirmables(r.equipos),
-        () => vigente && setFirmables([]),
+        (r) => {
+          if (!vigente) return;
+          setFirmables(r.equipos);
+          setNoOfrecidos(r.no_ofrecidos ?? []);
+        },
+        () => {
+          if (!vigente) return;
+          setFirmables([]);
+          setNoOfrecidos([]);
+        },
       );
     } else if (tipo === 'Devolución') {
       api.equiposDe(empleadoId).then(
@@ -846,6 +857,33 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
                 Quitar filtros
               </button>
             </p>
+          )}
+
+          {/* D59. Lo que la ficha del colaborador enseña y aquí no se ofrece,
+              con el porqué. Sin esto, un equipo ya firmado y uno con un hueco en
+              su historial se ven igual: no están, y no se sabe por qué. */}
+          {modo === 'firmar' && tipo === 'Entrega' && noOfrecidos.length > 0 && (
+            <div className="mt-2 text-xs text-ink-muted border border-line rounded-lg px-3 py-2 space-y-1">
+              <p className="font-semibold text-ink">
+                {noOfrecidos.length === 1
+                  ? `1 equipo de ${empleado?.nombre ?? 'esta persona'} no se ofrece aquí:`
+                  : `${noOfrecidos.length} equipos de ${empleado?.nombre ?? 'esta persona'} no se ofrecen aquí:`}
+              </p>
+              <ul className="space-y-0.5">
+                {noOfrecidos.map((e) => (
+                  <li key={e.id}>
+                    <span className="text-ink">
+                      {[e.marca, e.modelo].filter(Boolean).join(' ') || e.categoria}
+                      {e.etiqueta ? ` · ${e.etiqueta}` : e.serial ? ` · ${e.serial}` : ''}
+                    </span>
+                    {' — '}
+                    {e.motivo === 'ya_en_acta'
+                      ? <>su entrega ya está firmada en el acta <strong className="text-ink">{e.acta}</strong>.</>
+                      : 'su historial no tiene ninguna entrega a esta persona que documentar.'}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {enOtraSede.length > 0 && (

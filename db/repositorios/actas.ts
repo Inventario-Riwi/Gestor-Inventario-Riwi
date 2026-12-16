@@ -846,6 +846,57 @@ export async function firmables(empleadoId: string, tipo: TipoActa, bd: BD = db)
   return filas.rows;
 }
 
+/**
+ * D59. Los equipos que la persona TIENE y que `firmables` no ofrece para una
+ * entrega, con el porqué.
+ *
+ * La ficha del colaborador lista lo que está a su nombre (`equipos.empleado_id`);
+ * el acta, lo que tiene una entrega suya sin firmar. Cuando no coinciden, la
+ * pantalla tiene que decirlo: un equipo que falta sin explicación se lee como
+ * un fallo aunque la razón sea buena —ya está firmado—, y uno que falta por un
+ * hueco de verdad no se distingue del anterior.
+ *
+ * - `ya_en_acta`: alguna entrega de ese equipo a esta persona ya está en un
+ *   acta; va el consecutivo de la más reciente.
+ * - `sin_entrega`: el historial no tiene ninguna entrega a esta persona que
+ *   documentar.
+ */
+export async function noOfrecidos(empleadoId: string, bd: BD = db) {
+  const ofrecidos = new Set((await firmables(empleadoId, 'Entrega', bd)).map((e) => e.id));
+
+  // SQL crudo con las tablas calificadas a mano: subconsulta correlacionada.
+  const filas = await bd.execute<{
+    id: string;
+    etiqueta: string | null;
+    serial: string | null;
+    marca: string | null;
+    modelo: string | null;
+    categoria: string;
+    acta: string | null;
+  }>(sql`
+    SELECT equipos.id, equipos.etiqueta, equipos.serial, equipos.marca, equipos.modelo,
+           equipos.categoria::text AS categoria,
+           (SELECT actas.consecutivo
+              FROM movimientos
+              JOIN actas_equipos ON actas_equipos.movimiento_id = movimientos.id
+              JOIN actas ON actas.id = actas_equipos.acta_id
+             WHERE movimientos.equipo_id = equipos.id
+               AND movimientos.empleado_destino_id = ${empleadoId}
+             ORDER BY movimientos.fecha DESC, movimientos.created_at DESC
+             LIMIT 1) AS acta
+      FROM equipos
+     WHERE equipos.empleado_id = ${empleadoId}
+     ORDER BY equipos.categoria, equipos.etiqueta
+  `);
+
+  return filas.rows
+    .filter((f) => !ofrecidos.has(f.id))
+    .map((f) => ({
+      ...f,
+      motivo: (f.acta ? 'ya_en_acta' : 'sin_entrega') as 'ya_en_acta' | 'sin_entrega',
+    }));
+}
+
 /** Las actas emitidas, de la más nueva a la más vieja. */
 export async function listar(filtros: { empleado?: string } = {}, bd: BD = db) {
   const donde = filtros.empleado ? eq(actas.empleado_id, filtros.empleado) : undefined;

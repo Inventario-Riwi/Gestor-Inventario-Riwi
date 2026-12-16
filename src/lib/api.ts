@@ -18,6 +18,7 @@ import type {
   Mantenimiento,
   EmpleadoConConteo,
   EquipoFirmable,
+  EquipoNoOfrecido,
   EquipoConMotivos,
   EquipoResumen,
   MantenimientoConEquipo,
@@ -492,7 +493,7 @@ export const api = {
 
   /** Los equipos con una operación de esa persona pendiente de firmar. */
   actasFirmables: (empleado: string, tipo: TipoActa) =>
-    pedir<{ equipos: EquipoFirmable[] }>(
+    pedir<{ equipos: EquipoFirmable[]; no_ofrecidos: EquipoNoOfrecido[] }>(
       `/api/actas/firmables${consulta({ empleado, tipo })}`,
     ),
 

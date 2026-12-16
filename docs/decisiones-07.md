@@ -585,3 +585,28 @@ lo que la persona tiene a su nombre.
   `db/repositorios/actas.ts`, que usan la lista de firmables y la emisión.
 - `verificar-datos.sql` §H acepta `Alta` como movimiento de un acta de entrega;
   que sea de esa persona lo sigue comprobando el caso del extremo destino.
+
+## D59. Lo que el acta no ofrece se dice, y cambiar el tenedor es una entrega
+
+Visto en producción (16-dic-2026): «en las fichas de colaboradores los tiene
+pero en el acta no». La ficha lista lo que está a nombre de la persona
+(`equipos.empleado_id`); «Registrar una entrega ya hecha», lo que tiene una
+entrega suya en el historial sin acta. Revisados todos los caminos que ponen
+un equipo a nombre de alguien, quedan dos razones para que no coincidan:
+
+1. **Ya está firmado.** Correcto que no se ofrezca —no se firma dos veces lo
+   mismo—, pero la pantalla lo escondía sin decirlo.
+2. **«Cambiar quién lo tiene» en un préstamo no escribía movimiento.** La
+   persona tenía el equipo y el historial no decía que se lo hubieran
+   entregado. Era un hueco.
+
+- `GET /api/actas/firmables` devuelve además `no_ofrecidos` en las entregas:
+  los equipos de la persona que no se ofrecen, con `ya_en_acta` (y el
+  consecutivo) o `sin_entrega`. La pantalla los lista debajo de los
+  candidatos. Ningún equipo falta sin explicación.
+- `fijarTenedor` escribe un `Préstamo` a la nueva persona (origen: quien lo
+  tenía) cuando el tenedor cambia de verdad. Repetir el mismo o dejarlo
+  «libre en X» no escribe nada: no se entrega nada a nadie.
+- Los que salgan como `sin_entrega` son datos anteriores a este cambio: no se
+  documentan inventando una entrega. Se resuelven registrándola (devolver y
+  asignar, o volver a fijar el tenedor) y entonces aparecen.

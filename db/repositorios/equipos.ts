@@ -587,6 +587,21 @@ export async function fijarTenedor(
     if (empleadoId) await validarTenedor(tx, empleadoId, actual.prestado_a);
 
     await tx.update(equipos).set({ empleado_id: empleadoId }).where(eq(equipos.id, id));
+    // D59. Poner el préstamo en manos de otra persona es entregárselo: queda
+    // en el historial como un `Préstamo` a ella, igual que al prestar con
+    // tenedor. Sin este movimiento la persona tenía el equipo en su ficha y el
+    // acta de entrega no encontraba nada que documentar. Quitar el tenedor
+    // («libre en X») no entrega nada a nadie, y repetir el mismo tampoco.
+    if (empleadoId && empleadoId !== actual.empleado_id) {
+      await tx.insert(movimientos).values({
+        equipo_id: id,
+        tipo: 'Préstamo',
+        empleado_origen_id: actual.empleado_id,
+        empleado_destino_id: empleadoId,
+        usuario_app_id: contexto.usuarioId,
+        observaciones: 'Cambio de quién lo tiene en la empresa que lo recibió',
+      });
+    }
     // D57: el equipo prestado está en la sede de quien lo tiene. Quitar el
     // tenedor («libre en X») no lo mueve: no hay persona que diga dónde está.
     if (empleadoId) {
