@@ -32,69 +32,82 @@
 export const PLANTILLA_VERSION: Record<TipoActa, string> = {
   // `2` (D57): la columna «Propietario» marca los préstamos. La redacción
   // legal es la misma; cambian los bytes, y con ellos el hash.
-  Entrega: '2',
-  Devolución: '2-borrador',
+  // `3`: el membrete oficial de RIWI y BBL (fondo, encabezado y pie de las
+  // plantillas Word de cada sociedad). Mismo texto, mismos datos; cambia el
+  // fondo de la hoja, y con él los bytes.
+  Entrega: '3',
+  Devolución: '3-borrador',
 };
 
 export type TipoActa = 'Entrega' | 'Devolución';
 export type EmpresaActa = 'RIWI' | 'BBL Labs' | 'Emerald Fire' | 'Sin clasificar';
 
+/** Una imagen del membrete: ruta fija del repo y su caja, en puntos PDF. */
+export interface ImagenMembrete {
+  ruta: string;
+  x: number;
+  y: number;
+  ancho: number;
+  alto: number;
+}
+
 /**
- * El logo, por empresa, leído de una **ruta fija del repo** (D39).
+ * El membrete oficial de cada sociedad: el «fondo» de la hoja (plantilla 3).
+ *
+ * Sale de las plantillas Word oficiales —`Plantilla_Documento_Oficial_Riwi`
+ * y `Plantilla_Documento_Oficial_BlackbirdLabs`—, de las que se extrajeron
+ * las tres imágenes de cada una a `assets/membrete/<sociedad>/` sin
+ * retocarlas. Las posiciones y tamaños son los del .docx convertidos de EMU a
+ * puntos (÷ 12700): la marca de agua se ancla a la página igual que en Word.
  *
  * ┌──────────────────────────────────────────────────────────────────────────┐
- * │  LOS BYTES DEL LOGO ENTRAN EN EL PDF, ASÍ QUE FORMAN PARTE DEL HASH.     │
- * │  RETOCAR UN LOGO OBLIGA A SUBIR `PLANTILLA_VERSION`.                     │
+ * │  LOS BYTES DE ESTAS IMÁGENES ENTRAN EN EL PDF, ASÍ QUE FORMAN PARTE DEL  │
+ * │  HASH. RETOCAR UNA OBLIGA A SUBIR `PLANTILLA_VERSION`.                   │
  * └──────────────────────────────────────────────────────────────────────────┘
  *
- * Sin esa regla, un día alguien reexporta el PNG con otro compresor, todas las
- * actas nuevas salen con un hash distinto por un cambio que nadie registró, y
- * comparar una de mañana contra una de hoy deja de significar nada. La versión
- * es lo único que permite decir «estas dos se generaron con el mismo
- * documento».
- *
- * Y por eso el logo NO se sube por la interfaz: un fichero que cualquiera
- * puede cambiar sin dejar rastro no puede ser parte de un hash que se usa como
+ * Por eso no se suben por la interfaz (D39): un fichero que cualquiera puede
+ * cambiar sin dejar rastro no puede ser parte de un hash que se usa como
  * prueba.
  *
- * `Sin clasificar` no tiene logo, y eso se ve como un hueco en el
- * encabezado. Es el mismo criterio que `delEntorno`: un acta con un espacio en
- * blanco no se firma por error; una con el logo de la otra empresa, sí.
- *
- * `Emerald Fire` emite (D56) pero **todavía no tiene logo**, y eso no la
- * bloquea: el encabezado reserva el alto y lo deja en blanco. Cuando llegue el
- * PNG, va aquí, su ratio abajo, y sube `PLANTILLA_VERSION`.
+ * `Emerald Fire` y `Sin clasificar` no tienen membrete (`null`): su acta
+ * sale sin fondo ni logo, con el mismo pie de control. Es el criterio de
+ * `delEntorno`: un hueco no se firma por error; el membrete de otra
+ * sociedad, sí.
  */
-export const LOGOS: Record<EmpresaActa, string | null> = {
-  RIWI: 'assets/logos/logo-riwi.png',
-  'BBL Labs': 'assets/logos/logo-bbl.png',
+export interface Membrete {
+  /** Marca de agua, detrás de todo, en cada página. */
+  fondo: ImagenMembrete;
+  /** Logo del encabezado, a la izquierda. `x`/`y` los pone el generador. */
+  logo: { ruta: string; ancho: number; alto: number };
+  /** Texto del encabezado, a la derecha. */
+  lema: string;
+  /** Logo pequeño del pie, a la izquierda. */
+  logoPie: { ruta: string; ancho: number; alto: number };
+  /** Texto central del pie, si la plantilla lo trae. */
+  leyendaPie: string | null;
+}
+
+export const MEMBRETE: Record<EmpresaActa, Membrete | null> = {
+  RIWI: {
+    // Ocupa la hoja entera: 7772400 × 10058400 EMU en (0, 0).
+    fondo: { ruta: 'assets/membrete/riwi/fondo.png', x: 0, y: 0, ancho: 612, alto: 792 },
+    logo: { ruta: 'assets/membrete/riwi/logo-encabezado.png', ancho: 82.5, alto: 22.875 },
+    lema: 'BE A CODER, CHANGE YOUR WORLD',
+    logoPie: { ruta: 'assets/membrete/riwi/logo-pie.png', ancho: 46.5, alto: 12.825 },
+    leyendaPie: null,
+  },
+  'BBL Labs': {
+    // 4314825 × 5943600 EMU en (4648697, 2057400): se sale por la derecha de
+    // la hoja a propósito, igual que en la plantilla.
+    fondo: { ruta: 'assets/membrete/bbl/fondo.png', x: 366.04, y: 162, ancho: 339.75, alto: 468 },
+    logo: { ruta: 'assets/membrete/bbl/logo-encabezado.png', ancho: 97.5, alto: 23.025 },
+    lema: 'DOCUMENTO OFICIAL',
+    logoPie: { ruta: 'assets/membrete/bbl/logo-pie.png', ancho: 52.5, alto: 12.45 },
+    leyendaPie: 'Documento confidencial – uso interno',
+  },
   'Emerald Fire': null,
   'Sin clasificar': null,
 };
-
-/**
- * Proporciones de cada logo, medidas del fichero.
- *
- * Están aquí y no se calculan al vuelo porque el ancho se deriva de ellas y
- * pdfkit necesita el número antes de dibujar. Si un logo se sustituye, esto
- * cambia — y `PLANTILLA_VERSION` también, por la regla de arriba.
- *
- *   RIWI: 4500 × 1246  → 3.612  (muy apaisado)
- *   BBL:   176 ×   98  → 1.796
- *
- * **Se escala por ALTURA con el ancho libre.** Con una caja fija de ancho y
- * alto, el de RIWI —el doble de apaisado que el de BBL— sale aplastado. Se
- * comprueba abriendo las actas, no calculándolo.
- */
-export const LOGO_RATIO: Record<EmpresaActa, number> = {
-  RIWI: 4500 / 1246,
-  'BBL Labs': 176 / 98,
-  'Emerald Fire': 1,
-  'Sin clasificar': 1,
-};
-
-/** Alto del logo en el encabezado, en puntos. El ancho sale del ratio. */
-export const LOGO_ALTO = 34;
 
 /**
  * Sección 1 — Información del formato.

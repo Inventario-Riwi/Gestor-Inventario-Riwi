@@ -18,12 +18,12 @@
  * Fuentes: solo las estándar de PDF (Helvetica). No se incrustan, así que no
  * añaden bytes que dependan de la versión de una fuente del sistema.
  *
- * El logo SÍ añade bytes, y son constantes porque el fichero es constante y se
- * lee de una ruta fija del repo. Cambiarlo cambia el hash de todas las actas
- * nuevas: por eso `LOGOS` obliga a subir `PLANTILLA_VERSION`.
+ * El membrete (fondo, logos) SÍ añade bytes, y son constantes porque los
+ * ficheros son constantes y se leen de una ruta fija del repo. Cambiarlos
+ * cambia el hash de todas las actas nuevas: por eso `MEMBRETE` obliga a subir
+ * `PLANTILLA_VERSION`.
  */
 
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 import PDFDocument from 'pdfkit';
@@ -34,9 +34,7 @@ import {
   DECLARACION,
   esPrestamoEnActa,
   FIRMAS,
-  LOGO_ALTO,
-  LOGO_RATIO,
-  LOGOS,
+  MEMBRETE,
   PIE_CONTROLADO,
   PLANTILLA_VERSION,
   RESPONSABILIDADES,
@@ -99,6 +97,14 @@ export interface ActaParaPdf {
 }
 
 const MARGEN = 45;
+/**
+ * Dónde empieza el contenido en cada página: debajo de la banda del
+ * encabezado del membrete, que va de `ENCABEZADO_Y` a `ENCABEZADO_RAYA`.
+ */
+const ENCABEZADO_Y = 30;
+const ENCABEZADO_RAYA = 58;
+const ARRIBA = 70;
+const GRIS_MEMBRETE = '#5B5B5B';
 const GRIS_BORDE = '#999999';
 const GRIS_CABECERA = '#e8e8e8';
 const NEGRO = '#000000';
@@ -123,7 +129,9 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
 
   const doc = new PDFDocument({
     size: 'LETTER',
-    margin: MARGEN,
+    // Arriba se deja sitio a la banda del membrete, que va en TODAS las
+    // páginas; pdfkit usa este margen también en las páginas que añade solo.
+    margins: { top: ARRIBA, bottom: MARGEN, left: MARGEN, right: MARGEN },
     // El margen inferior deja sitio al pie controlado, que va en TODAS las
     // páginas. Sin esto, el texto de la última sección se le echa encima.
     bufferPages: true,
@@ -149,6 +157,53 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
   });
 
   const ANCHO = doc.page.width - MARGEN * 2;
+  const membrete = MEMBRETE[acta.empresa];
+
+  // -------------------------------------------------------------------------
+  // Fondo del membrete: marca de agua y encabezado, en TODAS las páginas
+  // -------------------------------------------------------------------------
+  //
+  // La marca de agua tiene que quedar DETRÁS del contenido, y en PDF lo que se
+  // dibuja después tapa lo anterior. Por eso no puede ir en el bucle final del
+  // pie: se dibuja al crear cada página, antes que nada de lo suyo. Las
+  // páginas que pdfkit añade por su cuenta también disparan `pageAdded`.
+  //
+  // Las imágenes se pasan por RUTA, no como Buffer: pdfkit guarda en caché las
+  // que recibe por ruta y las incrusta una sola vez, aunque salgan en todas
+  // las páginas. Con un Buffer las repite, y el fondo de RIWI pesa 77 KB.
+  const dibujarFondo = () => {
+    if (!membrete) return;
+    const { x: x0, y: y0 } = doc;
+    const f = membrete.fondo;
+    doc.image(f.ruta, f.x, f.y, { width: f.ancho, height: f.alto });
+
+    // Encabezado de la plantilla: logo a la izquierda, lema a la derecha y una
+    // raya fina debajo.
+    doc.image(membrete.logo.ruta, MARGEN, ENCABEZADO_Y, {
+      width: membrete.logo.ancho,
+      height: membrete.logo.alto,
+    });
+    doc
+      .font('Helvetica')
+      .fontSize(8)
+      .fillColor(GRIS_MEMBRETE)
+      .text(membrete.lema, MARGEN, ENCABEZADO_Y + membrete.logo.alto / 2 - 4, {
+        width: ANCHO,
+        align: 'right',
+        lineBreak: false,
+      });
+    doc
+      .moveTo(MARGEN, ENCABEZADO_RAYA)
+      .lineTo(MARGEN + ANCHO, ENCABEZADO_RAYA)
+      .strokeColor('#1A1A1A')
+      .lineWidth(0.75)
+      .stroke();
+    doc.fillColor(NEGRO);
+    doc.x = x0;
+    doc.y = y0;
+  };
+  doc.on('pageAdded', dibujarFondo);
+  dibujarFondo();
 
   // -------------------------------------------------------------------------
   // Primitivas de tabla
@@ -207,7 +262,7 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
   const cabe = (alto: number) => {
     if (doc.y + alto > doc.page.height - MARGEN - 26) {
       doc.addPage();
-      doc.y = MARGEN;
+      doc.y = ARRIBA;
     }
   };
 
@@ -223,28 +278,16 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
   };
 
   // -------------------------------------------------------------------------
-  // Encabezado: logo + título
+  // Encabezado: título (el logo va en la banda del membrete, arriba)
   // -------------------------------------------------------------------------
-  const rutaLogo = LOGOS[acta.empresa];
   const yEncabezado = doc.y;
-  if (rutaLogo) {
-    // **Escalado por altura, ancho libre.** Con una caja fija de ancho y alto,
-    // el logo de RIWI —3.6:1, el doble de apaisado que el de BBL— sale
-    // aplastado. Se le da el alto y el ancho sale del ratio.
-    const anchoLogo = LOGO_ALTO * LOGO_RATIO[acta.empresa];
-    doc.image(readFileSync(rutaLogo), MARGEN, yEncabezado, {
-      height: LOGO_ALTO,
-      width: anchoLogo,
-    });
-  }
-
   doc
     .font('Helvetica-Bold')
     .fontSize(14)
     .fillColor(NEGRO)
-    .text(TITULO[acta.tipo], MARGEN, yEncabezado + 10, { width: ANCHO, align: 'right' });
+    .text(TITULO[acta.tipo], MARGEN, yEncabezado, { width: ANCHO, align: 'right' });
 
-  doc.y = yEncabezado + LOGO_ALTO + 6;
+  doc.y = yEncabezado + 20;
   doc
     .font('Helvetica')
     .fontSize(8)
@@ -393,7 +436,7 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
       // de página por sí sola y no se corta a mitad de una celda.
       if (y + 20 > doc.page.height - MARGEN - 26) {
         doc.addPage();
-        y = MARGEN;
+        y = ARRIBA;
         y += fila(
           cabecera.map((t, j) => ({
             texto: t,
@@ -568,17 +611,49 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
     doc.switchToPage(rango.start + i);
     const margenInferior = doc.page.margins.bottom;
     doc.page.margins.bottom = 0;
-    const pie = doc.page.height - margenInferior + 2;
+    // El contenido termina en `alto - MARGEN - 26` (ver `cabe`); el pie va
+    // entero por debajo de esa línea.
+    const pie = doc.page.height - margenInferior - 18;
 
     doc.font('Helvetica').fontSize(6).fillColor('#777777');
-    doc.text(PIE_CONTROLADO, MARGEN, pie - 10, { width: ANCHO, lineBreak: false });
+    doc.text(PIE_CONTROLADO, MARGEN, pie, { width: ANCHO, lineBreak: false });
     doc.text(
       `${acta.consecutivo} · ${acta.empresa} · plantilla ${version} · ` +
-        `generada por ${acta.generada_por_nombre} · página ${i + 1} de ${rango.count}`,
+        `generada por ${acta.generada_por_nombre}`,
       MARGEN,
-      pie,
+      pie + 8,
       { width: ANCHO, lineBreak: false },
     );
+
+    // Pie de la plantilla oficial: raya gris, logo pequeño a la izquierda,
+    // leyenda al centro (BBL) y «Página X de Y» a la derecha.
+    const yRaya = pie + 26;
+    doc
+      .moveTo(MARGEN, yRaya)
+      .lineTo(MARGEN + ANCHO, yRaya)
+      .strokeColor('#CCCCCC')
+      .lineWidth(0.5)
+      .stroke();
+    if (membrete) {
+      doc.image(membrete.logoPie.ruta, MARGEN, yRaya + 4, {
+        width: membrete.logoPie.ancho,
+        height: membrete.logoPie.alto,
+      });
+      if (membrete.leyendaPie) {
+        doc.font('Helvetica').fontSize(7).fillColor(GRIS_MEMBRETE);
+        doc.text(membrete.leyendaPie, MARGEN, yRaya + 7, {
+          width: ANCHO,
+          align: 'center',
+          lineBreak: false,
+        });
+      }
+    }
+    doc.font('Helvetica').fontSize(7).fillColor(GRIS_MEMBRETE);
+    doc.text(`Página ${i + 1} de ${rango.count}`, MARGEN, yRaya + 7, {
+      width: ANCHO,
+      align: 'right',
+      lineBreak: false,
+    });
 
     // El aviso de borrador se ve en el documento a propósito: un acta con
     // aspecto de definitiva y con texto sin aprobar es la que alguien firma
@@ -589,7 +664,7 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
       doc.text(
         'BORRADOR: el texto de devolución se ha adaptado del formato de entrega y NO ha sido aprobado por BBL.',
         MARGEN,
-        pie + 8,
+        pie + 16,
         { width: ANCHO, lineBreak: false },
       );
     }

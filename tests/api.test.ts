@@ -11,6 +11,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
+import { MEMBRETE } from '../db/acta-formato.js';
+
 import {
   ambito,
   arrancar,
@@ -416,11 +418,16 @@ describe('marca: el logo de la aplicación no entra en las actas', () => {
    * juntos» y el caso anterior seguiría en verde mientras el acta pierde el
    * suyo.
    */
-  it('los logos de las actas siguen en assets/, fuera del cliente', () => {
-    for (const fichero of ['assets/logos/logo-riwi.png', 'assets/logos/logo-bbl.png']) {
+  it('el membrete de las actas sigue en assets/, fuera del cliente', () => {
+    const ficheros = Object.values(MEMBRETE).flatMap((m) =>
+      m ? [m.fondo.ruta, m.logo.ruta, m.logoPie.ruta] : [],
+    );
+    assert.equal(ficheros.length, 6, 'RIWI y BBL traen fondo, logo y logo del pie');
+    for (const fichero of ficheros) {
+      assert.match(fichero, /^assets\//, `${fichero} tiene que leerse de assets/`);
       assert.ok(
         existsSync(join(process.cwd(), fichero)),
-        `falta ${fichero}: los bytes del logo están dentro del hash de cada acta (D39)`,
+        `falta ${fichero}: los bytes del membrete están dentro del hash de cada acta (D39)`,
       );
     }
   });
