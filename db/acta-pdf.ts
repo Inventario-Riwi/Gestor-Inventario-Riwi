@@ -195,7 +195,7 @@ export function generarPdfActa(acta: ActaParaPdf): Promise<Buffer> {
     doc
       .moveTo(MARGEN, ENCABEZADO_RAYA)
       .lineTo(MARGEN + ANCHO, ENCABEZADO_RAYA)
-      .strokeColor('#1A1A1A')
+      .strokeColor(membrete.colorRaya)
       .lineWidth(0.75)
       .stroke();
     doc.fillColor(NEGRO);

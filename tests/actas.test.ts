@@ -803,8 +803,9 @@ describe('actas: el PDF es reproducible byte a byte', () => {
     // cualquiera de las dos.
     assert.equal(guardado.plantilla, PLANTILLA_VERSION.Entrega);
     // D57 subió la entrega a la '2' (la marca de préstamo cambia los bytes), y
-    // el membrete oficial de RIWI y BBL a la '3' (el fondo cambia los bytes).
-    assert.equal(guardado.plantilla, '3', 'la entrega va en la plantilla 3 (membrete oficial)');
+    // el membrete oficial de RIWI y BBL a la '3' (el fondo cambia los bytes), y
+    // el de Emerald Fire a la '4'.
+    assert.equal(guardado.plantilla, '4', 'la entrega va en la plantilla 4 (membrete de las tres)');
     assert.doesNotMatch(guardado.plantilla, /borrador/, 'la entrega ya no es borrador');
   });
 

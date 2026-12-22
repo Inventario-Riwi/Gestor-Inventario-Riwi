@@ -34,9 +34,10 @@ export const PLANTILLA_VERSION: Record<TipoActa, string> = {
   // legal es la misma; cambian los bytes, y con ellos el hash.
   // `3`: el membrete oficial de RIWI y BBL (fondo, encabezado y pie de las
   // plantillas Word de cada sociedad). Mismo texto, mismos datos; cambia el
-  // fondo de la hoja, y con él los bytes.
-  Entrega: '3',
-  Devolución: '3-borrador',
+  // fondo de la hoja, y con él los bytes. `4`: Emerald Fire también lleva el
+  // suyo (antes salía sin fondo ni logo).
+  Entrega: '4',
+  Devolución: '4-borrador',
 };
 
 export type TipoActa = 'Entrega' | 'Devolución';
@@ -69,10 +70,16 @@ export interface ImagenMembrete {
  * cambiar sin dejar rastro no puede ser parte de un hash que se usa como
  * prueba.
  *
- * `Emerald Fire` y `Sin clasificar` no tienen membrete (`null`): su acta
- * sale sin fondo ni logo, con el mismo pie de control. Es el criterio de
- * `delEntorno`: un hueco no se firma por error; el membrete de otra
- * sociedad, sí.
+ * Emerald Fire sale de `Emerald Fire Entrega de Activos de TI - Plantilla`,
+ * con el mismo criterio. Su logo del encabezado y el del pie son el mismo
+ * fichero a dos tamaños, como en el .docx.
+ *
+ * Vale para entrega y devolución por igual: el membrete es de la sociedad, no
+ * del tipo de acta.
+ *
+ * `Sin clasificar` no tiene membrete (`null`) — y de todas formas no emite
+ * (D42). Es el criterio de `delEntorno`: un hueco no se firma por error; el
+ * membrete de otra sociedad, sí.
  */
 export interface Membrete {
   /** Marca de agua, detrás de todo, en cada página. */
@@ -85,6 +92,8 @@ export interface Membrete {
   logoPie: { ruta: string; ancho: number; alto: number };
   /** Texto central del pie, si la plantilla lo trae. */
   leyendaPie: string | null;
+  /** Color de la raya bajo el encabezado. */
+  colorRaya: string;
 }
 
 export const MEMBRETE: Record<EmpresaActa, Membrete | null> = {
@@ -95,6 +104,7 @@ export const MEMBRETE: Record<EmpresaActa, Membrete | null> = {
     lema: 'BE A CODER, CHANGE YOUR WORLD',
     logoPie: { ruta: 'assets/membrete/riwi/logo-pie.png', ancho: 46.5, alto: 12.825 },
     leyendaPie: null,
+    colorRaya: '#1E1E1C',
   },
   'BBL Labs': {
     // 4314825 × 5943600 EMU en (4648697, 2057400): se sale por la derecha de
@@ -104,8 +114,19 @@ export const MEMBRETE: Record<EmpresaActa, Membrete | null> = {
     lema: 'DOCUMENTO OFICIAL',
     logoPie: { ruta: 'assets/membrete/bbl/logo-pie.png', ancho: 52.5, alto: 12.45 },
     leyendaPie: 'Documento confidencial – uso interno',
+    colorRaya: '#1A1A1A',
   },
-  'Emerald Fire': null,
+  'Emerald Fire': {
+    // 3327400 × 5612370 EMU en (4445000, 3429000): llega justo al borde
+    // derecho de la hoja.
+    fondo: { ruta: 'assets/membrete/emerald/fondo.png', x: 350, y: 270, ancho: 262, alto: 441.92 },
+    logo: { ruta: 'assets/membrete/emerald/logo.png', ancho: 120, alto: 17.013 },
+    lema: 'DOCUMENTO OFICIAL',
+    logoPie: { ruta: 'assets/membrete/emerald/logo.png', ancho: 64, alto: 9.074 },
+    leyendaPie: 'Documento confidencial – uso interno',
+    // La raya verde de la marca, no la negra de las otras dos.
+    colorRaya: '#00C950',
+  },
   'Sin clasificar': null,
 };
 

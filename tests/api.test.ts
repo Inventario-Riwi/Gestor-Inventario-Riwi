@@ -419,10 +419,13 @@ describe('marca: el logo de la aplicación no entra en las actas', () => {
    * suyo.
    */
   it('el membrete de las actas sigue en assets/, fuera del cliente', () => {
+    // Las tres sociedades que emiten llevan membrete, en entrega y devolución.
+    for (const empresa of ['RIWI', 'BBL Labs', 'Emerald Fire'] as const) {
+      assert.ok(MEMBRETE[empresa], `${empresa} emite actas y no tiene membrete`);
+    }
     const ficheros = Object.values(MEMBRETE).flatMap((m) =>
       m ? [m.fondo.ruta, m.logo.ruta, m.logoPie.ruta] : [],
     );
-    assert.equal(ficheros.length, 6, 'RIWI y BBL traen fondo, logo y logo del pie');
     for (const fichero of ficheros) {
       assert.match(fichero, /^assets\//, `${fichero} tiene que leerse de assets/`);
       assert.ok(
