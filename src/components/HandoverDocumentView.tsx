@@ -352,16 +352,9 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
   }
 
   const empleado = empleados.find((e) => e.id === empleadoId) ?? null;
-  /**
-   * Devolver lo de un remoto en modo `ejecutar` pide a qué sede regresa: los
-   * equipos están en su casa y van a viajar. Firmar una devolución que ya
-   * ocurrió no lo pide, porque esa devolución ya dijo a dónde volvían.
-   */
-  const pideRegreso =
-    tipo === 'Devolución' &&
-    modo === 'ejecutar' &&
-    !!empleado &&
-    sedes.some((s) => s.id === empleado.sede_id && s.ciudad === null);
+  /** La sede Remoto es la única sin ciudad (`sedeRemota` en el servidor). */
+  const esRemota = (sedeId: string | null) =>
+    !!sedeId && sedes.some((s) => s.id === sedeId && s.ciudad === null);
 
   /** Ya no hay `name` ni `specs`: el nombre se compone y las specs son columnas. */
   const nombreEquipo = (e: EquipoConMotivos) =>
@@ -460,6 +453,23 @@ export const HandoverDocumentView: React.FC<HandoverDocumentViewProps> = ({
     !!fEmpresa;
 
   const elegidos = candidatos.filter((e) => seleccionados.includes(e.id));
+
+  /**
+   * Devolver lo de un remoto en modo `ejecutar` pide a qué sede regresa: los
+   * equipos están en su casa y van a viajar. Firmar una devolución que ya
+   * ocurrió no lo pide, porque esa devolución ya dijo a dónde volvían.
+   *
+   * Lo decide la sede de cada EQUIPO, no la de la persona, porque es lo que
+   * mira el servidor (`mutar`, `vuelveDeRemoto`). Antes se miraba solo la de la
+   * persona: alguien que ya está en una sede con oficina pero conserva un
+   * equipo en la sede Remoto no veía el selector, y el servidor rechazaba el
+   * acta pidiendo una sede que la pantalla no dejaba elegir.
+   */
+  const pideRegreso =
+    tipo === 'Devolución' &&
+    modo === 'ejecutar' &&
+    !!empleado &&
+    (esRemota(empleado.sede_id) || elegidos.some((e) => esRemota(e.sede_id)));
 
   /**
    * Elegidos que el filtro de ahora mismo esconde.
